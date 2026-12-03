@@ -39,7 +39,7 @@ func TestForPath(t *testing.T) {
 	List = func() ([]Drive, error) {
 		return []Drive{{Root: `C:\`, Label: "Système"}, {Root: `E:\`, Label: "Cle"}}, nil
 	}
-	if d, ok := ForPath(`c:\Users\demo`); !ok || d.Label != "Système" {
+	if d, ok := ForPath(`c:\Users\olona`); !ok || d.Label != "Système" {
 		t.Fatalf("C: attendu, obtenu %+v %v", d, ok)
 	}
 	if d, ok := ForPath(`E:\`); !ok || d.Label != "Cle" {

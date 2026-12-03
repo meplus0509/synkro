@@ -172,3 +172,28 @@ func TestProgressLine(t *testing.T) {
 		}
 	}
 }
+
+func TestExportEncrypted(t *testing.T) {
+	src, _ := OpenStore(t.TempDir())
+	ep := Endpoint{Type: "sftp", SFTP: &vfs.SFTPConfig{Host: "nas", Port: 22, User: "moi", Password: "secret", Path: "/x"}}
+	src.Save(Job{Name: "Photos", Left: Endpoint{Type: "local", Path: t.TempDir()}, Right: ep, Options: syncer.Options{Mode: syncer.Backup}})
+	cf, _ := src.Export(nil, true)
+	if err := cf.Seal("abc"); err == nil {
+		t.Fatal("mot de passe trop court accepté")
+	}
+	if err := cf.Seal("s3cret-fichier"); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := WriteExport(t.TempDir(), cf)
+	raw, _ := os.ReadFile(p)
+	if strings.Contains(string(raw), "secret\"") || strings.Contains(string(raw), "Photos") || strings.Contains(string(raw), "nas") {
+		t.Fatal("contenu en clair dans le fichier chiffré")
+	}
+	cf2, _ := ParseConfig(raw)
+	if err := cf2.Open("mauvais"); err != ErrBadPassword {
+		t.Fatalf("mauvais mot de passe : %v", err)
+	}
+	if err := cf2.Open("s3cret-fichier"); err != nil || len(cf2.Jobs) != 1 || cf2.Jobs[0].Right.SFTP.Password != "secret" {
+		t.Fatalf("ouverture : %v %+v", err, cf2.Jobs)
+	}
+}

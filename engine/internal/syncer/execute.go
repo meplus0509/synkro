@@ -572,6 +572,13 @@ func (x *executor) do(plan *Plan, a Action) Result {
 	}
 	var note string
 	err := x.withRetry(a, func() (e error) { note, e = x.applyNote(plan, a); return })
+	// fichier verrouillé par un autre programme : on demande quoi faire
+	for attempt := 1; err != nil && x.opt.OnLocked != nil && x.ctx.Err() == nil && vfs.IsLocked(err); attempt++ {
+		if x.opt.OnLocked(a.Path, err, attempt) != LockRetry {
+			break
+		}
+		err = x.withRetry(a, func() (e error) { note, e = x.applyNote(plan, a); return })
+	}
 	r := Result{Action: a, Note: note}
 	if err != nil {
 		r.Err = err.Error() + vfs.Hint(err)

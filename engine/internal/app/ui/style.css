@@ -541,9 +541,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .side-opt { width: 100%; text-align: left; background: transparent; color: var(--side-fg); border-color: var(--side-hi); font-size: 13px; }
 .side-opt:hover { background: var(--side-hi); }
 /* fenêtre Options */
-#dlg-options { width: min(640px, 94vw); }
+#dlg-options { width: min(720px, 94vw); }
 #dlg-options fieldset { margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
 #dlg-options fieldset.disabled { opacity: .55; }
+#dlg-options fieldset[hidden] { display: none; }
+#dlg-options > fieldset { min-height: 300px; justify-content: flex-start; }
+#dlg-options .opt-tabs { flex-wrap: wrap; }
+#dlg-options .about-head { font-size: 15px; margin-bottom: 4px; }
 #dlg-options select { min-width: 220px; }
 /* automatismes de la tâche */
 .auto-opts { display: flex; flex-direction: column; gap: 4px; }
@@ -691,3 +695,15 @@ button.gv-card.on { border-color: var(--accent); background: var(--accent-soft);
 .import-list .sub { font-size: .85em; opacity: .7; }
 .import-head { margin-top: 8px; }
 #dlg-export, #dlg-import { max-width: 640px; }
+
+/* fichier verrouillé par un autre programme */
+#dlg-locked { max-width: 620px; }
+.locked-admin { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.locked-admin p { margin: 0 0 8px; }
+
+#dlg-protect { max-width: 520px; }
+#dlg-protect .err-text { color: var(--danger, #c0392b); min-height: 1.2em; font-size: .9em; }
+
+/* relance en administrateur : bouton bleu, distinct des autres actions */
+button.admin, button.primary.admin { background: #2563eb; border-color: #2563eb; color: #fff; }
+button.admin:hover, button.primary.admin:hover { background: #1d4ed8; border-color: #1d4ed8; }

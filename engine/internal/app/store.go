@@ -947,6 +947,8 @@ func (s *Store) SetSettings(in map[string]string) (map[string]string, error) {
 		"vssLocked": onoff, "vssSnapshot": onoff,
 		// journal du moteur (logs/synkrod.log) : écrit ou non, et niveau de détail
 		"logs": onoff, "logLevel": {"errors", "info", "debug"},
+		// recherche d'une nouvelle version sur GitHub au démarrage
+		"updateCheck": {"off", "weekly", "monthly"},
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -963,6 +965,10 @@ func (s *Store) SetSettings(in map[string]string) (map[string]string, error) {
 		}
 		// largeur de la barre latérale, en pixels
 		if n, err := strconv.Atoi(v); k == "sideWidth" && err == nil && n >= 180 && n <= 700 {
+			cur[k] = v
+		}
+		// date de la dernière recherche de mise à jour
+		if _, err := time.Parse(time.RFC3339, v); k == "lastUpdateCheck" && err == nil {
 			cur[k] = v
 		}
 		// rotation des journaux : taille max (Mo), durée (jours, 0 = jamais), anciens fichiers gardés
@@ -989,8 +995,35 @@ var CreateShortcut func(where string) (string, error)
 // ShortcutPath : chemin du raccourci (pour savoir s'il existe, ou le supprimer).
 var ShortcutPath func(where string) (string, error)
 
+// Attention passe la fenêtre Synkro au premier plan (Windows) quand l'interface
+// ouvre une fenêtre de question ou d'avertissement.
+var Attention func(why string)
+
 // OnSettings est appelé après chaque changement de réglages (fenêtre Windows…).
 var OnSettings func(map[string]string)
+
+// Droits d'administrateur (instantanés Volume Shadow Copy) : relance demandée par
+// les Options (Windows), refus au démarrage, instance relancée.
+var (
+	RestartElevated    func(dataDir string, extra ...string) error
+	ElevationRefused   string // raison du refus au démarrage ("" = pas de refus)
+	RelaunchedElevated bool
+	RelaunchReason     string // pourquoi (vide : options des fichiers verrouillés)
+	RunJobID           string // tâche reprise après une relance pour un fichier verrouillé
+	RestartNormal      func(dataDir string) error
+)
+
+// WantsElevation : « Copier les fichiers verrouillés » ou « Instantané » cochés.
+func WantsElevation(dataDir string) bool {
+	m := map[string]string{}
+	if b, err := os.ReadFile(filepath.Join(dataDir, "settings.json")); err == nil {
+		json.Unmarshal(b, &m)
+	}
+	return m["vssLocked"] == "on" || m["vssSnapshot"] == "on"
+}
+
+// IsElevated : Synkro tourne avec les droits d'administrateur.
+func IsElevated() bool { return vfs.Elevated() }
 
 // AutostartGet / AutostartSet : lancement de Synkro à l'ouverture de session
 // (Windows : clé Run du registre de l'utilisateur) ; nil ailleurs.

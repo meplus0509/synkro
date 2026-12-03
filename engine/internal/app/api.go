@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"io"
 	"fmt"
 	"io/fs"
 	"log"
@@ -112,6 +113,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	s.routesUpdate(mux)
 	sub, _ := fs.Sub(uiFiles, "ui")
 	mux.Handle("GET /", http.FileServer(http.FS(sub)))
 
@@ -148,6 +150,19 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /api/jobs/{id}/analyze", func(w http.ResponseWriter, r *http.Request) { s.start(w, r, false) })
 	mux.HandleFunc("POST /api/jobs/{id}/sync", func(w http.ResponseWriter, r *http.Request) { s.start(w, r, true) })
+	// réponse pour un fichier verrouillé (recommencer, ignorer, annuler, administrateur)
+	mux.HandleFunc("POST /api/jobs/{id}/locked", func(w http.ResponseWriter, r *http.Request) {
+		var a LockAnswer
+		if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		if err := s.Runner.AnswerLocked(r.PathValue("id"), a); err != nil {
+			writeErr(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		s.Runner.Cancel(r.PathValue("id"))
 		writeJSON(w, 200, map[string]bool{"ok": true})
@@ -476,7 +491,8 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/info", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"dataDir": s.Store.Dir, "version": Version, "build": Build, "warning": s.Store.Warning,
-			"os": runtime.GOOS, "admin": vfs.Elevated(), "window": OnSettings != nil, "debugForced": DebugForced, "firstRun": s.Store.FirstRun})
+			"os": runtime.GOOS, "admin": vfs.Elevated(), "elevationRefused": ElevationRefused,
+			"tempAdmin": RunJobID != "" && vfs.Elevated(), "runJob": RunJobID, "window": OnSettings != nil, "debugForced": DebugForced, "firstRun": s.Store.FirstRun})
 	})
 	mux.HandleFunc("GET /api/groups", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.Store.Groups())
@@ -575,10 +591,18 @@ func (s *Server) Handler() http.Handler {
 			}
 			log.Printf("lancement à l'ouverture de session Windows : %s", map[bool]string{true: "activé", false: "désactivé"}[v == "on"])
 		}
+		before := s.Store.Settings()
 		out, err := s.Store.SetSettings(in)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
+		}
+		// réglages qui changent le comportement des copies : notés dans le journal
+		names := map[string]string{"vssLocked": "copier les fichiers verrouillés", "vssSnapshot": "instantané avant la synchronisation"}
+		for _, k := range []string{"vssLocked", "vssSnapshot"} {
+			if (before[k] == "on") != (out[k] == "on") {
+				log.Printf("Options : « %s » %s", names[k], map[bool]string{true: "coché", false: "décoché"}[out[k] == "on"])
+			}
 		}
 		writeJSON(w, 200, withAutostart(out))
 	})
@@ -628,6 +652,7 @@ func (s *Server) Handler() http.Handler {
 			IDs       []string `json:"ids"`
 			Passwords bool     `json:"passwords"`
 			Dir       string   `json:"dir"`
+			Protect   string   `json:"protect"` // mot de passe du fichier ("" = non chiffré)
 		}
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Dir == "" {
 			writeErr(w, 400, "requête invalide")
@@ -638,25 +663,43 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, 400, err.Error())
 			return
 		}
-		p, err := WriteExport(in.Dir, cf)
+		fileName := ExportFileName(cf)
+		if in.Protect != "" {
+			if err := cf.Seal(in.Protect); err != nil {
+				writeErr(w, 400, err.Error())
+				return
+			}
+		}
+		p, err := WriteExportAs(in.Dir, cf, fileName)
 		if err != nil {
 			writeErr(w, 500, "export : "+err.Error())
 			return
 		}
-		log.Printf("configuration exportée : %d tâche(s), mots de passe %s → %s", len(cf.Jobs), map[bool]string{true: "inclus", false: "non inclus"}[in.Passwords], p)
-		writeJSON(w, 200, map[string]any{"path": p, "jobs": len(cf.Jobs)})
+		n := len(cf.Jobs)
+		if cf.Encrypted != nil {
+			n = len(in.IDs)
+			if n == 0 {
+				n = len(s.Store.List())
+			}
+		}
+		log.Printf("configuration exportée : %d tâche(s), mots de passe %s, fichier %s → %s", n, map[bool]string{true: "inclus", false: "non inclus"}[in.Passwords], map[bool]string{true: "chiffré", false: "non chiffré"}[cf.Encrypted != nil], p)
+		writeJSON(w, 200, map[string]any{"path": p, "jobs": n, "encrypted": cf.Encrypted != nil})
 	})
 	// import : le contenu du fichier choisi, et ce qu'il faut en reprendre
 	mux.HandleFunc("POST /api/import", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Content string        `json:"content"`
-			Options ImportOptions `json:"options"`
+			Content  string        `json:"content"`
+			Password string        `json:"password"`
+			Options  ImportOptions `json:"options"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 20<<20)).Decode(&in); err != nil {
 			writeErr(w, 400, "requête invalide")
 			return
 		}
 		cf, err := ParseConfig([]byte(in.Content))
+		if err == nil {
+			err = cf.Open(in.Password)
+		}
 		if err != nil {
 			writeErr(w, 400, err.Error())
 			return
@@ -668,6 +711,94 @@ func (s *Server) Handler() http.Handler {
 		}
 		log.Printf("configuration importée : %d ajoutée(s), %d remplacée(s), %d planification(s), réglages %v", len(res.Added), len(res.Replaced), res.Schedules, res.Settings)
 		writeJSON(w, 200, res)
+	})
+	// relance en administrateur (Options : fichiers verrouillés, instantanés)
+	mux.HandleFunc("POST /api/restart-elevated", func(w http.ResponseWriter, r *http.Request) {
+		if RestartElevated == nil {
+			writeErr(w, 400, "relance en administrateur : Windows seulement, dans la fenêtre Synkro")
+			return
+		}
+		for _, j := range s.Store.List() {
+			if s.Runner.Busy(j.ID) {
+				writeErr(w, 409, "une tâche est en cours : attendez qu'elle soit finie")
+				return
+			}
+		}
+		if err := RestartElevated(s.Store.Dir); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	// fin d'une relance temporaire en administrateur : retour au mode normal
+	// une fenêtre (question, avertissement) vient de s'ouvrir : passer au premier plan
+	mux.HandleFunc("POST /api/attention", func(w http.ResponseWriter, r *http.Request) {
+		var b struct{ Why string }
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&b)
+		if Attention != nil {
+			why := strings.TrimSpace(b.Why)
+			if len([]rune(why)) > 80 {
+				why = string([]rune(why)[:80]) + "…"
+			}
+			Attention(why)
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	mux.HandleFunc("POST /api/restart-normal", func(w http.ResponseWriter, r *http.Request) {
+		if RestartNormal == nil {
+			writeErr(w, 400, "relance en mode normal : Windows seulement, dans la fenêtre Synkro")
+			return
+		}
+		for _, j := range s.Store.List() {
+			if s.Runner.Busy(j.ID) {
+				writeErr(w, 409, "une tâche est en cours : attendez qu'elle soit finie")
+				return
+			}
+		}
+		if err := RestartNormal(s.Store.Dir); err != nil {
+			writeErr(w, 500, "relance en mode normal impossible : "+err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	// le choix a été fait : ne plus le proposer dans cette session
+	mux.HandleFunc("POST /api/temp-admin-ack", func(w http.ResponseWriter, r *http.Request) {
+		RunJobID = ""
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	// refus des droits au démarrage : déjà signalé (ne plus le redemander dans cette session)
+	mux.HandleFunc("POST /api/elevation-ack", func(w http.ResponseWriter, r *http.Request) {
+		ElevationRefused = ""
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	// fichier exporté protégé par mot de passe : liste des tâches pour l'aperçu
+	mux.HandleFunc("POST /api/import/open", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Content  string `json:"content"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 20<<20)).Decode(&in); err != nil {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		cf, err := ParseConfig([]byte(in.Content))
+		if err == nil {
+			err = cf.Open(in.Password)
+		}
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		type item struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+			Mode string `json:"mode"`
+		}
+		var list []item
+		for _, j := range cf.Jobs {
+			list = append(list, item{j.ID, j.Name, string(j.Options.Mode)})
+		}
+		writeJSON(w, 200, map[string]any{"jobs": list, "settings": len(cf.Settings) > 0})
 	})
 	mux.HandleFunc("POST /api/clientlog", clientLog)
 	return logRequests(s.guard(mux))

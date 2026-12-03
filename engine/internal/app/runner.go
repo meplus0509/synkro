@@ -30,6 +30,23 @@ type Status struct {
 	SpeedKBps *int            `json:"speedKBps,omitempty"` // limite de vitesse de la synchro en cours (0 = illimitée)
 	Scan      *ScanProgress   `json:"scan,omitempty"`   // lecture des deux côtés en cours
 	Fix       *FixProgress    `json:"fix,omitempty"`    // correction des dates en cours
+	Locked    *LockedPrompt   `json:"locked,omitempty"` // fichier verrouillé : en attente du choix
+}
+
+// LockedPrompt : un fichier est verrouillé par un autre programme (Outlook…) ;
+// l'interface demande s'il faut recommencer, l'ignorer ou tout annuler.
+type LockedPrompt struct {
+	Path    string `json:"path"`
+	Error   string `json:"error"`
+	Attempt int    `json:"attempt"`
+	// CanAdmin : proposer de relancer Synkro en administrateur (après un nouvel échec)
+	CanAdmin bool `json:"canAdmin"`
+}
+
+// LockAnswer : réponse de l'interface (retry, ignore, cancel, admin).
+type LockAnswer struct {
+	Choice string `json:"choice"`
+	All    bool   `json:"all"` // « ignorer » : aussi pour les autres fichiers verrouillés
 }
 
 // FixProgress : avancement de « Corriger les dates ».
@@ -77,6 +94,11 @@ type jobRun struct {
 	same      []syncer.Action // éléments identiques, affichables à la demande
 	conflicts []Conflict      // conflits en attente de choix (état "conflicts")
 	gate      *syncer.Gate    // pause / reprise de la synchro
+	lockAns   chan LockAnswer // réponse attendue pour un fichier verrouillé
+	// adminAfter : relancer Synkro en administrateur à la fin de ce passage
+	// (choix « Relancer en administrateur » pour un fichier verrouillé)
+	adminAfter bool
+	adminNext  []string // tâches de la file à reprendre après la relance
 }
 
 // Marks est l'état des actions envoyé à l'interface.
@@ -100,6 +122,8 @@ type Runner struct {
 	remote map[string]map[string]vfs.SFTPInfo
 	// ordre de copie imposé par la liste triée (job → chemins), pour le prochain passage
 	order map[string][]string
+	// queueOrder : ordre de la dernière file d'attente (reprise après une relance)
+	queueOrder []string
 	// datesOnly : prochain passage = correction des dates seulement (job → oui)
 	datesOnly map[string]bool
 }
@@ -607,6 +631,25 @@ func (r *Runner) start(id string, doSync, interactive bool, choices map[string]s
 		defer r.release(job.ID)
 		r.set(job.ID, func(jr *jobRun) { jr.status.State = state; jr.status.Message = "Connexion…" })
 		r.run(ctx, cancel, job, doSync, interactive, choices)
+		var admin bool
+		var next []string
+		r.set(job.ID, func(jr *jobRun) { admin, jr.adminAfter, next, jr.adminNext = jr.adminAfter, false, jr.adminNext, nil })
+		if admin && RestartElevated != nil {
+			r.release(job.ID)
+			ids := append([]string{job.ID}, next...)
+			if len(next) > 0 {
+				log.Printf("job %q : relance de Synkro en administrateur (fichier verrouillé), la tâche et les %d suivante(s) de la file reprendront ensuite", job.Name, len(next))
+			} else {
+				log.Printf("job %q : relance de Synkro en administrateur (fichier verrouillé), la tâche reprendra ensuite", job.Name)
+			}
+			if err := RestartElevated(r.store.Dir, "--run-job", strings.Join(ids, ",")); err != nil {
+				log.Printf("job %q : relance en administrateur impossible : %v", job.Name, err)
+				r.set(job.ID, func(jr *jobRun) {
+					jr.status.State = "error"
+					jr.status.Message = "Relance en administrateur impossible : " + err.Error()
+				})
+			}
+		}
 	}()
 	return nil
 }
@@ -979,6 +1022,10 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 		})
 	}
 	defer r.set(job.ID, func(jr *jobRun) { jr.gate = nil; jr.status.Paused = false; jr.status.SpeedKBps = nil })
+	if interactive && !vfs.Elevated() {
+		// lancée à la main : un fichier verrouillé fait poser la question
+		job.Options.OnLocked = r.lockedAsker(ctx, job)
+	}
 	newState, results := syncer.Execute(syncer.WithGate(ctx, gate), plan, left, right, prev, job.Options, func(p syncer.Progress) {
 		r.set(job.ID, func(jr *jobRun) { jr.status.Progress = p })
 		if onProg != nil {
@@ -1133,7 +1180,9 @@ func (r *Runner) Scheduler(ctx context.Context) {
 // setupShadows : Volume Shadow Copy (réglages généraux) — fichiers verrouillés lus
 // dans un instantané, ou instantané de la source avant une sauvegarde à sens unique.
 func (r *Runner) setupShadows(job Job, left, right vfs.FS, doSync bool) {
-	locked := r.store.Setting("vssLocked", "off") == "on"
+	// en administrateur, les fichiers verrouillés sont toujours lus dans un
+	// instantané (relance demandée pour un fichier verrouillé, option non cochée)
+	locked := r.store.Setting("vssLocked", "off") == "on" || vfs.Elevated()
 	snap := doSync && r.store.Setting("vssSnapshot", "off") == "on" && job.Options.Mode != syncer.TwoWay
 	logf := func(m string) { r.store.AppendLog(job.ID, m) }
 	if l, ok := left.(*vfs.Local); ok && snap {
@@ -1334,4 +1383,79 @@ func roughDur(d time.Duration) string {
 		return fmt.Sprintf("%d min", int(d.Minutes()+0.5))
 	}
 	return fmt.Sprintf("%d h %02d", int(d.Hours()), int(d.Minutes())%60)
+}
+
+// lockedAsker : question posée à l'interface pour un fichier verrouillé ; une
+// seule à la fois, la copie de ce fichier attend la réponse.
+func (r *Runner) lockedAsker(ctx context.Context, job Job) func(string, error, int) syncer.LockChoice {
+	var mu sync.Mutex
+	ignoreAll := false
+	return func(p string, err error, attempt int) syncer.LockChoice {
+		mu.Lock()
+		defer mu.Unlock()
+		if ctx.Err() != nil { // tâche annulée pendant qu'un autre fichier attendait
+			return syncer.LockCancel
+		}
+		if ignoreAll {
+			return syncer.LockIgnore
+		}
+		ch := make(chan LockAnswer, 1)
+		canAdmin := attempt >= 2 && RestartElevated != nil
+		r.set(job.ID, func(jr *jobRun) {
+			jr.lockAns = ch
+			jr.status.Locked = &LockedPrompt{Path: p, Error: err.Error(), Attempt: attempt, CanAdmin: canAdmin}
+		})
+		log.Printf("job %q : fichier verrouillé (essai %d) : %s — en attente du choix", job.Name, attempt, p)
+		var ans LockAnswer
+		select {
+		case ans = <-ch:
+		case <-ctx.Done(): // annulée par le bouton Annuler de la fenêtre principale
+			r.set(job.ID, func(jr *jobRun) { jr.lockAns = nil; jr.status.Locked = nil })
+			return syncer.LockCancel
+		}
+		r.set(job.ID, func(jr *jobRun) { jr.lockAns = nil; jr.status.Locked = nil })
+		names := map[string]string{"retry": "recommencer", "ignore": "ignorer", "cancel": "annuler la tâche", "admin": "relancer Synkro en administrateur"}
+		m := fmt.Sprintf("fichier verrouillé %s : choix « %s »", p, names[ans.Choice])
+		if ans.Choice == "ignore" && ans.All {
+			m += " (aussi pour les autres fichiers verrouillés)"
+		}
+		r.store.AppendLog(job.ID, m)
+		log.Printf("job %q : %s", job.Name, m)
+		switch ans.Choice {
+		case "retry":
+			return syncer.LockRetry
+		case "ignore":
+			ignoreAll = ans.All
+			return syncer.LockIgnore
+		case "admin":
+			if canAdmin {
+				// les tâches suivantes de la file reprendront aussi après la relance :
+				// on les retire tout de suite, pour qu'aucune ne démarre ici
+				rest := r.takeQueued()
+				r.set(job.ID, func(jr *jobRun) { jr.adminAfter = true; jr.adminNext = rest })
+			}
+		}
+		r.Cancel(job.ID)
+		return syncer.LockCancel
+	}
+}
+
+// AnswerLocked transmet le choix de l'utilisateur pour le fichier verrouillé en attente.
+func (r *Runner) AnswerLocked(id string, a LockAnswer) error {
+	switch a.Choice {
+	case "retry", "ignore", "cancel", "admin":
+	default:
+		return errors.New("choix inconnu")
+	}
+	var ch chan LockAnswer
+	r.set(id, func(jr *jobRun) { ch = jr.lockAns })
+	if ch == nil {
+		return errors.New("aucun fichier verrouillé en attente")
+	}
+	select {
+	case ch <- a:
+		return nil
+	default:
+		return errors.New("réponse déjà reçue")
+	}
 }

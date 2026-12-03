@@ -116,11 +116,13 @@ func newWinShell(w webview2.WebView, store *app.Store, runner *app.Runner) *winS
 	pSetWindowLongPtr.Call(s.hwnd, gwlpWndProc, syscall.NewCallback(shellProc))
 	s.apply(store.Settings())
 	app.OnSettings = func(m map[string]string) { w.Dispatch(func() { s.apply(m) }) }
+	app.Attention = func(why string) { w.Dispatch(func() { s.attention(why) }) }
 	return s
 }
 
 func (s *winShell) close() {
 	app.OnSettings = nil
+	app.Attention = nil
 	s.setTray(false)
 	if s.owner != 0 {
 		pDestroyWindow.Call(s.owner)

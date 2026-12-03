@@ -24,10 +24,23 @@ const (
 )
 
 // Options d'un job.
+// LockChoice : réponse à un fichier verrouillé (voir Options.OnLocked).
+type LockChoice int
+
+const (
+	LockIgnore LockChoice = iota // ne pas copier ce fichier (erreur notée)
+	LockRetry                    // recommencer la copie
+	LockCancel                   // annuler la synchronisation
+)
+
 type Options struct {
 	// Detail (facultatif) reçoit les lignes détaillées de la tâche (débit de
 	// chaque transfert) pour son propre journal ; jamais enregistré
 	Detail func(string) `json:"-"`
+	// OnLocked (facultatif) : un fichier est verrouillé par un autre programme ;
+	// la réponse dit s'il faut recommencer, ignorer ce fichier ou tout annuler.
+	// attempt : 1 au premier échec, 2 après un « recommencer » qui a encore échoué…
+	OnLocked func(path string, err error, attempt int) LockChoice `json:"-"`
 	Mode    Mode     `json:"mode"`
 	Exclude []string `json:"exclude"`
 	// Include : si renseigné, seuls ces éléments (et leur contenu pour un dossier)

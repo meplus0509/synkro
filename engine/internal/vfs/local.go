@@ -134,6 +134,13 @@ func (l *Local) Open(p string) (io.ReadCloser, error) {
 	return &lockedRetry{f: f, l: l, p: p}, nil
 }
 
+// IsLocked : fichier ouvert par un autre programme qui en interdit la lecture
+// (Windows : partage refusé ou plages verrouillées, Outlook par exemple).
+func IsLocked(err error) bool { return isLocked(err) || errors.Is(err, ErrLockedTest) }
+
+// ErrLockedTest : verrou simulé (tests, hors Windows).
+var ErrLockedTest = errors.New("fichier verrouillé (simulé)")
+
 // openShadow : fichier verrouillé par un autre programme, lu dans un instantané
 // du disque si l'option est active ; sinon une erreur qui dit quoi faire.
 func (l *Local) openShadow(p string, err error) (io.ReadCloser, error) {

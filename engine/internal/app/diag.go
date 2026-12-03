@@ -128,6 +128,18 @@ func LogStartup(dataDir string) {
 	if osv := osVersion(); osv != "" {
 		log.Printf("système : %s", osv)
 	}
+	adm := map[bool]string{true: "oui", false: "non"}[IsElevated()]
+	if RelaunchedElevated {
+		why := RelaunchReason
+		if why == "" {
+			why = "fichiers verrouillés ou instantanés cochés dans les Options"
+		}
+		adm += " (relancé en administrateur : " + why + ")"
+	}
+	if ElevationRefused != "" {
+		adm += " — ATTENTION : relance en administrateur impossible (" + ElevationRefused + ")"
+	}
+	log.Printf("droits d'administrateur : %s", adm)
 	// en arrière-plan : un disque qui se réveille peut prendre plus de 10 s à
 	// répondre, il ne doit pas retarder l'ouverture de la fenêtre
 	go func() {

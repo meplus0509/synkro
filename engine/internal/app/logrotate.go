@@ -184,7 +184,14 @@ func MigrateOldLogs(dataDir string) {
 				start = st.ModTime()
 			}
 		}
-		os.Rename(f, base+"."+start.Format("2006-01-02_150405")+".log")
+		name := base + "." + start.Format("2006-01-02_150405") + ".log"
+		for i := 2; ; i++ { // jamais écraser un ancien journal
+			if _, err := os.Stat(name); err != nil {
+				break
+			}
+			name = fmt.Sprintf("%s.%s-%d.log", base, start.Format("2006-01-02_150405"), i)
+		}
+		os.Rename(f, name)
 	}
 	c := rotation.Load()
 	for _, f := range old {

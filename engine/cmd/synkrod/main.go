@@ -55,6 +55,9 @@ func main() {
 	data := fl.String("data", "", "dossier de données")
 	port := fl.Int("port", 0, "port d'écoute (0 = automatique)")
 	startup := fl.Bool("startup", false, "lancé à l'ouverture de session : fenêtre réduite")
+	elevated := fl.Bool("elevated", false, "relancé en administrateur (pas de nouvel essai)")
+	waitLock := fl.Bool("wait-lock", false, "attendre que l'instance précédente libère les données")
+	runJob := fl.String("run-job", "", "synchroniser cette tâche dès l'ouverture (relance en administrateur)")
 	// accepte « synkrod sync MonJob --data X » comme « synkrod sync --data X MonJob »
 	var pos []string
 	args := os.Args[2:]
@@ -72,10 +75,26 @@ func main() {
 	check(err)
 	// un seul Synkro à la fois par dossier de données (sinon deux instances
 	// écriraient data.db et les états en même temps)
+	// fichiers verrouillés / instantanés cochés : Synkro se relance en administrateur
+	if (cmd == "window" || cmd == "gui") && !*elevated {
+		if elevateAtStart(dir) {
+			os.Exit(0)
+		}
+	}
+	app.RelaunchedElevated = *elevated
+	if *runJob != "" {
+		app.RelaunchReason = "fichier verrouillé dans une tâche, qui reprend"
+		app.RunJobID = *runJob
+	}
 	switch cmd {
 	case "serve", "gui", "window", "analyze", "sync":
 		os.MkdirAll(dir, 0o700)
-		if !lockDataDir(dir) {
+		locked := lockDataDir(dir)
+		for i := 0; !locked && *waitLock && i < 60; i++ { // relance : l'ancienne fenêtre se ferme
+			time.Sleep(250 * time.Millisecond)
+			locked = lockDataDir(dir)
+		}
+		if !locked {
 			if cmd == "window" || cmd == "gui" {
 				if !focusExisting() {
 					messageBox("Synkro", "Synkro est déjà ouvert avec ce dossier de données :\n"+dir)
@@ -118,6 +137,30 @@ func main() {
 		}
 	}
 	runner := app.NewRunner(store)
+	if *runJob != "" && (cmd == "window" || cmd == "gui" || cmd == "serve") {
+		// relancé en administrateur pour un fichier verrouillé : la tâche reprend
+		// (plusieurs tâches séparées par des virgules : la suite de la file)
+		go func(list string) {
+			time.Sleep(2 * time.Second)
+			var ids []string
+			for _, id := range strings.Split(list, ",") {
+				if id = strings.TrimSpace(id); id != "" {
+					ids = append(ids, id)
+				}
+			}
+			var err error
+			if len(ids) == 1 {
+				err = runner.Start(ids[0], true)
+			} else {
+				err = runner.Queue(ids)
+			}
+			if err != nil {
+				log.Printf("reprise après la relance en administrateur : %v", err)
+			} else {
+				log.Printf("reprise après la relance en administrateur : %d tâche(s) (%s)", len(ids), strings.Join(ids, ", "))
+			}
+		}(*runJob)
+	}
 
 	switch cmd {
 	case "serve":

@@ -32,6 +32,22 @@ async function api(method, path, body) {
   return data;
 }
 
+// Une fenêtre (question, avertissement) qui s'ouvre alors que Synkro n'est pas
+// devant : le moteur passe la fenêtre Synkro au premier plan et fait clignoter
+// son icône, pour qu'elle ne reste pas cachée derrière un autre programme.
+(function attentionOnDialogs() {
+  const orig = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    const r = orig.apply(this, arguments);
+    // toujours prévenir le moteur : c'est lui qui sait si la fenêtre Synkro est
+    // devant (document.hasFocus() reste vrai dans WebView2 quand elle ne l'est pas)
+    const t = this.querySelector('h2, h3, .dlg-title, header');
+    const why = ((t && t.textContent) || this.id || 'fenêtre').trim();
+    api('POST', '/api/attention', { why }).catch(() => {});
+    return r;
+  };
+})();
+
 // Les erreurs de l'interface sont envoyées au journal du moteur (analyse à distance).
 function clientLog(msg) {
   // avertissement bénin du navigateur (redimensionnement), pas une erreur
@@ -218,6 +234,8 @@ async function refresh() {
   if (selected && !jobs.find(j => j.id === selected)) selected = null;
   if (!selected && jobs.length) selected = jobs[0].id;
   checkSeriesEnd();
+  checkLocked();
+  checkTempAdmin();
   if (followSeries()) return; // la sélection a suivi le job en cours (déjà affiché)
   renderList();
   renderJob();
@@ -611,12 +629,12 @@ async function newGroup() {
 // Confirmation dans une fenêtre de Synkro (la boîte du navigateur affiche
 // « 127.0.0.1:… indique » et n'est pas traduite). Une ligne de texte par ligne du
 // message. Danger : bouton rouge, et Entrée vise « Annuler » par prudence.
-function askConfirm(text, { title = 'Confirmer', ok = 'Continuer', danger = false } = {}) {
+function askConfirm(text, { title = 'Confirmer', ok = 'Continuer', danger = false, admin = false } = {}) {
   const d = $('#dlg-confirm');
   $('#confirm-title').textContent = title;
   $('#confirm-text').replaceChildren(...String(text).split('\n').map(l => l ? h('div', {}, l) : h('div', { class: 'gap' })));
   const yes = $('#confirm-yes'), no = $('#confirm-no');
-  yes.textContent = ok; yes.className = danger ? 'danger' : 'primary';
+  yes.textContent = ok; yes.className = danger ? 'danger' : admin ? 'primary admin' : 'primary';
   return new Promise(resolve => {
     const done = v => { d.close(); resolve(v); };
     yes.onclick = () => done(true);
@@ -2341,6 +2359,10 @@ $('#cancel-keep').onclick = () => $('#dlg-cancel').close();
 $('#cancel-next').onclick = () => { $('#dlg-cancel').close(); if (cancelTarget) cancelJob(cancelTarget); };
 $('#cancel-all').onclick = async () => {
   $('#dlg-cancel').close();
+  const waiting = jobs.filter(x => ['waiting', 'queued'].includes(x.status.state));
+  const sure = await askChoice(`Arrêter la tâche en cours et retirer de la file ${waiting.length ? 'les ' + waiting.length + ' tâche(s) en attente' : 'les tâches en attente'} ?\n\nCe qui est déjà fait est gardé ; le reste ne sera pas fait.`,
+    { title: 'Tout annuler ?', ok: 'Oui, tout annuler', no: 'Non, continuer', danger: true });
+  if (!sure) return;
   try { await api('POST', '/api/cancel-all'); } catch (e) { alertBox(e.message); }
   refresh();
 };
@@ -2730,7 +2752,7 @@ api('GET', '/api/info').then(i => {
 // « Annuler » (ou Échap) les abandonne.
 let optPending = {};
 $('#job-form').logOn.addEventListener('change', e => { $('#job-form').logLevel.disabled = !e.target.checked; });
-const OPT_DEF = { units: 'kb', theme: 'system', taskbar: 'on', tray: 'off', closeToTray: 'off', vssLocked: 'off', vssSnapshot: 'off', logs: 'off', logLevel: 'info', autostart: 'off', logMaxMB: '10', logDays: '7', logKeep: '5' };
+const OPT_DEF = { units: 'kb', theme: 'system', taskbar: 'on', tray: 'off', closeToTray: 'off', vssLocked: 'off', vssSnapshot: 'off', logs: 'off', logLevel: 'info', autostart: 'off', logMaxMB: '10', logDays: '7', logKeep: '5', updateCheck: 'weekly' };
 const optSaved = k => settings[k] || OPT_DEF[k];
 const optVal = k => k in optPending ? optPending[k] : optSaved(k);
 function setOpt(k, v) {
@@ -2747,6 +2769,8 @@ function fillOptions() {
   $('#opt-closeToTray').checked = on('closeToTray');
   $('#opt-autostart').checked = on('autostart');
   for (const k of ['logMaxMB', 'logDays', 'logKeep']) $('#opt-' + k).value = optVal(k);
+  $('#opt-updateCheck').value = optVal('updateCheck');
+  fillAbout();
   $('#opt-vssLocked').checked = on('vssLocked');
   $('#opt-vssSnapshot').checked = on('vssSnapshot');
   // journal : désactivé par défaut, niveau « normal » par défaut
@@ -2767,7 +2791,7 @@ function fillOptions() {
     : $('#opt-tray').disabled ? 'L\'icône près de l\'horloge reste affichée : c\'est le seul moyen de rouvrir Synkro.' : '';
   $('#opt-admin-note').textContent = !win ? 'Disponible seulement sous Windows.'
     : sysInfo.admin ? 'Synkro est lancé en administrateur : les instantanés sont possibles.'
-    : '⚠ Volume Shadow Copy demande de lancer Synkro en tant qu\'administrateur (clic droit sur Synkro.exe › Exécuter en tant qu\'administrateur). Sinon, les fichiers verrouillés restent en échec.';
+    : '⚠ Ces options demandent les droits d\'administrateur : quand l\'une d\'elles est cochée, Synkro se relance en administrateur à son ouverture (Windows demande l\'autorisation). Sans ces droits, les fichiers verrouillés restent en échec.';
   updateOptClose();
 }
 $('#btn-options').onclick = async () => {
@@ -2777,6 +2801,8 @@ $('#btn-options').onclick = async () => {
   fillOptions();
   $('#opt-shortcut-msg').textContent = '';
   if (sysInfo.os === 'windows') refreshShortcuts();
+  showOptTab(0);
+  $('#about-result').textContent = '';
   $('#dlg-options').showModal();
 };
 // langue : appliquée à l'enregistrement (l'interface est rechargée)
@@ -2802,6 +2828,8 @@ $('#opt-close').onclick = async () => {
     syncLocalSettings(st);
     $('#dlg-options').close();
     toast('Options enregistrées.');
+    // fichiers verrouillés / instantanés : il faut les droits d'administrateur
+    if ((ch.vssLocked === 'on' || ch.vssSnapshot === 'on') && sysInfo.os === 'windows' && sysInfo.window && !sysInfo.admin) offerElevation();
   } catch (e) { toast(e.message); }
 };
 $('#opt-cancel').onclick = () => $('#dlg-options').close();
@@ -2814,6 +2842,7 @@ $('#dlg-options').addEventListener('close', () => {
 $('#opt-units').onchange = e => setOpt('units', e.target.value);
 $('#opt-theme').onchange = e => setOpt('theme', e.target.value);
 $('#opt-logLevel').onchange = e => setOpt('logLevel', e.target.value);
+$('#opt-updateCheck').onchange = e => setOpt('updateCheck', e.target.value);
 for (const k of ['taskbar', 'tray', 'closeToTray', 'vssLocked', 'vssSnapshot', 'logs', 'autostart']) $('#opt-' + k).onchange = e => setOpt(k, e.target.checked ? 'on' : 'off');
 // rotation des journaux : valeurs numériques bornées
 const ROT_LIM = { logMaxMB: [1, 1000], logDays: [0, 365], logKeep: [1, 100] };
@@ -2843,6 +2872,79 @@ async function toggleShortcut(where) {
 }
 $('#opt-shortcut').onclick = () => toggleShortcut('desktop');
 $('#opt-startmenu').onclick = () => toggleShortcut('startmenu');
+
+// ---------- Options : un onglet par rubrique ----------
+const optSets = [...$('#dlg-options').querySelectorAll(':scope > fieldset')];
+optSets.forEach((f, i) => {
+  const lg = f.querySelector('legend');
+  const b = h('button', { type: 'button' }, lg.dataset.tab || lg.textContent);
+  b.onclick = () => showOptTab(i);
+  $('#opt-tabs').append(b);
+});
+function showOptTab(i) {
+  optSets.forEach((f, k) => { f.hidden = k !== i; });
+  [...$('#opt-tabs').children].forEach((b, k) => b.classList.toggle('active', k === i));
+}
+showOptTab(0);
+
+// ---------- À propos, mises à jour (Releases publiées sur GitHub) ----------
+const UPDATE_PAGE = 'https://github.com/meplus0509/synkro/releases/latest';
+$('#about-site').textContent = UPDATE_PAGE.replace(/^https:\/\//, '');
+$('#about-site').href = UPDATE_PAGE;
+$('#about-site').onclick = e => { e.preventDefault(); openUpdatePage(); };
+function openUpdatePage() {
+  if (sysInfo.window) api('POST', '/api/update/open-page').catch(e => toast(e.message));
+  else window.open(UPDATE_PAGE, '_blank', 'noopener');
+}
+function fillAbout() {
+  $('#about-version').textContent = 'version ' + (sysInfo.version || '?');
+  $('#about-build').textContent = sysInfo.build && sysInfo.build !== 'dev' ? 'compilé le ' + sysInfo.build.replace('_', ' à ').replace(/(\d\d)(\d\d)$/, '$1:$2') : '';
+  const last = Date.parse(settings.lastUpdateCheck || '');
+  $('#about-last').textContent = last ? 'Dernière vérification : ' + new Date(last).toLocaleString(LANG === 'en' ? 'en-GB' : 'fr-FR') : '';
+}
+$('#about-check').onclick = async () => {
+  const r = $('#about-result'), b = $('#about-check');
+  r.textContent = 'Recherche sur GitHub…'; b.disabled = true;
+  try {
+    const u = await api('GET', '/api/update/check');
+    settings.lastUpdateCheck = new Date().toISOString(); fillAbout();
+    if (!u.newer) { r.textContent = `✓ Synkro est à jour (version ${u.current}).`; return; }
+    r.textContent = `Nouvelle version disponible : ${u.latest}.`;
+    offerUpdate(u);
+  } catch (e) { r.textContent = '✗ ' + e.message; }
+  finally { b.disabled = false; }
+};
+async function offerUpdate(u) {
+  const notes = u.notes ? '\n\nNouveautés :\n' + (u.notes.length > 600 ? u.notes.slice(0, 600) + '…' : u.notes) : '';
+  const head = `La version ${u.latest} de Synkro est disponible (installée : ${u.current}).${notes}`;
+  if (u.canInstall) {
+    const yes = await askChoice(`${head}\n\nLa télécharger et l'installer maintenant ? Synkro se fermera pendant l'installation (Windows demandera l'autorisation).`,
+      { title: 'Nouvelle version', ok: 'Télécharger et installer', no: 'Plus tard' });
+    if (!yes) return;
+    toast('Téléchargement de la nouvelle version…');
+    try { await api('POST', '/api/update/install'); toast('Installation lancée : Synkro va se fermer.'); }
+    catch (e) { await askConfirm('La mise à jour n\'a pas pu être installée : ' + e.message + '\n\nOuvrir la page de téléchargement ?', { title: 'Mise à jour', ok: 'Ouvrir la page' }) && openUpdatePage(); }
+  } else {
+    const why = u.portable ? '\n\nVersion portable : téléchargez la nouvelle version, puis remplacez Synkro.exe.' : '';
+    const yes = await askChoice(`${head}${why}\n\nOuvrir la page de téléchargement ?`,
+      { title: 'Nouvelle version', ok: 'Ouvrir la page de téléchargement', no: 'Plus tard' });
+    if (yes) openUpdatePage();
+  }
+}
+// au démarrage : une fois par semaine ou par mois (Options › À propos)
+setTimeout(async function startupUpdateCheck() {
+  let st; try { st = await api('GET', '/api/settings'); } catch { return; }
+  const freq = st.updateCheck || 'weekly';
+  if (freq === 'off' || sysInfo.tempAdmin) return;
+  const last = Date.parse(st.lastUpdateCheck || '') || 0;
+  if (Date.now() - last < (freq === 'monthly' ? 30 : 7) * 864e5) return;
+  let u; try { u = await api('GET', '/api/update/check'); } catch { return; }
+  settings.lastUpdateCheck = new Date().toISOString();
+  if (!u.newer) return;
+  // ne pas interrompre : attendre qu'aucune fenêtre ne soit ouverte et qu'aucune tâche ne tourne
+  while (document.querySelector('dialog[open]') || jobs.some(isBusy)) await new Promise(r => setTimeout(r, 5000));
+  offerUpdate(u);
+}, 8000);
 
 // automatismes d'une tâche, en résumé
 function autoLabel(j) {
@@ -3096,17 +3198,21 @@ function infoBox(text, title) {
 }
 async function exportConfig(ids, what) {
   const list = ids.length ? jobs.filter(j => ids.includes(j.id)) : jobs;
-  let passwords = false;
+  let passwords = false, protect = '';
   if (list.some(hasSecret)) {
     passwords = await askPasswords(what);
     if (passwords === null) return;
+    if (passwords) { // mots de passe dans le fichier : le chiffrer ?
+      protect = await askFilePassword(true);
+      if (protect === null) return;
+    }
   }
   const dir = await browseFolder(lsGet('synkro-export-dir') || '', null, 'Enregistrer le fichier dans…');
   if (!dir) return;
   try {
-    const r = await api('POST', '/api/export', { ids, passwords, dir });
+    const r = await api('POST', '/api/export', { ids, passwords, dir, protect });
     lsSet('synkro-export-dir', dir);
-    const pw = !list.some(hasSecret) ? '' : passwords ? ', mots de passe compris' : ', sans les mots de passe';
+    const pw = !list.some(hasSecret) ? '' : !passwords ? ', sans les mots de passe' : r.encrypted ? ', mots de passe compris, fichier protégé par mot de passe' : ', mots de passe compris (fichier non protégé)';
     await infoBox(`${r.jobs} tâche(s) exportée(s)${pw}.\n\nFichier : ${r.path}`, 'Export terminé');
   } catch (e) { toast(e.message); }
 }
@@ -3117,14 +3223,25 @@ $('#import-file').onchange = async e => {
   if (!file) return;
   let text, cf;
   try { text = await file.text(); cf = JSON.parse(text); } catch { toast('Fichier illisible : ce n\'est pas une configuration Synkro.'); return; }
-  if (!cf || cf.synkro !== 'synkro-configuration' || !Array.isArray(cf.jobs)) { toast('Ce fichier n\'est pas une configuration exportée par Synkro.'); return; }
-  openImport(text, cf, file.name);
+  if (!cf || cf.synkro !== 'synkro-configuration' || (!Array.isArray(cf.jobs) && !cf.encrypted)) { toast('Ce fichier n\'est pas une configuration exportée par Synkro.'); return; }
+  if (!cf.encrypted) { openImport(text, cf, file.name, ''); return; }
+  // fichier protégé : mot de passe demandé, puis liste des tâches qu'il contient
+  for (;;) {
+    const pw = await askFilePassword(false);
+    if (pw === null) return;
+    try {
+      const o = await api('POST', '/api/import/open', { content: text, password: pw });
+      cf.jobs = (o.jobs || []).map(j => ({ id: j.id, name: j.name, options: { mode: j.mode } }));
+      cf.settings = o.settings ? { _: '1' } : null;
+      openImport(text, cf, file.name, pw); return;
+    } catch (e) { toast(e.message); if (!/mot de passe/.test(e.message)) return; }
+  }
 };
-function openImport(text, cf, fname) {
+function openImport(text, cf, fname, password) {
   const d = $('#dlg-import');
   const when = cf.exported ? new Date(cf.exported).toLocaleString() : '?';
   $('#import-info').textContent = `${fname} · exporté le ${when}${cf.machine ? ' depuis ' + cf.machine : ''} · ${cf.jobs.length} tâche(s)` +
-    (cf.passwords ? ' · mots de passe inclus' : ' · sans les mots de passe');
+    (cf.passwords ? ' · mots de passe inclus' : ' · sans les mots de passe') + (password ? ' · fichier protégé' : '');
   const names = new Set(jobs.map(j => j.name.toLowerCase()));
   const boxes = cf.jobs.map(j => {
     const cb = h('input', { type: 'checkbox', checked: '' });
@@ -3147,7 +3264,7 @@ function openImport(text, cf, fname) {
       settings: !!hasSettings && $('#import-settings').checked };
     if (!sel.length) options.jobs = ['-']; // réglages seulement
     try {
-      const r = await api('POST', '/api/import', { content: text, options });
+      const r = await api('POST', '/api/import', { content: text, password, options });
       for (const k of ['added', 'replaced', 'renamed', 'needPassword', 'warnings']) r[k] = r[k] || [];
       d.close();
       const L = [];
@@ -3168,4 +3285,119 @@ function openImport(text, cf, fname) {
     } catch (e) { toast(e.message); }
   };
   d.showModal();
+}
+
+// ---------- Droits d'administrateur (fichiers verrouillés, instantanés) ----------
+function askChoice(text, { title, ok, no, admin, danger }) {
+  const n = $('#confirm-no'), old = n.textContent;
+  n.textContent = no;
+  // admin : bouton bleu, pour une relance en administrateur
+  return askConfirm(text, { title, ok, admin, danger }).finally(() => { n.textContent = old; });
+}
+async function uncheckVss() {
+  try { syncLocalSettings(await api('PUT', '/api/settings', { vssLocked: 'off', vssSnapshot: 'off' })); toast('Options « fichiers verrouillés » et « instantané » décochées.'); } catch (e) { toast(e.message); }
+}
+async function askUncheckVss(why) {
+  const yes = await askChoice(`Synkro n'a pas les droits d'administrateur (${why}).\n\n« Copier les fichiers verrouillés » et « Instantané du dossier source avant la synchronisation » ne peuvent pas fonctionner sans eux : les fichiers ouverts par un autre programme (Outlook…) resteront en échec.\n\nDécocher ces options ? Sinon, Synkro redemandera les droits à sa prochaine ouverture.`,
+    { title: 'Droits d\'administrateur refusés', ok: 'Décocher ces options', no: 'Les garder' });
+  if (yes) await uncheckVss();
+}
+async function offerElevation() {
+  const yes = await askChoice('« Copier les fichiers verrouillés » et « Instantané » demandent les droits d\'administrateur.\n\nRedémarrer Synkro en administrateur maintenant ? Windows va demander l\'autorisation.',
+    { title: 'Droits d\'administrateur', ok: 'Redémarrer en administrateur', no: 'Plus tard', admin: true });
+  if (!yes) return;
+  try { await api('POST', '/api/restart-elevated'); toast('Redémarrage de Synkro en administrateur…'); }
+  catch (e) { if (/refus/.test(e.message)) askUncheckVss('refusés dans la fenêtre de Windows'); else toast(e.message); }
+}
+// refus des droits à l'ouverture (fenêtre d'autorisation de Windows) : on propose de décocher
+api('GET', '/api/info').then(async i => {
+  if (!i.elevationRefused) return;
+  api('POST', '/api/elevation-ack').catch(() => {});
+  setTimeout(() => askUncheckVss(i.elevationRefused), i.firstRun ? 1500 : 500);
+}).catch(() => {});
+
+// ---------- Fichier verrouillé (Outlook…) pendant une synchronisation ----------
+let lockedShown = null; // « tâche|chemin|essai » affiché
+function checkLocked() {
+  const d = $('#dlg-locked');
+  const j = jobs.find(x => x.status && x.status.locked);
+  if (!j) { if (d.open) d.close(); lockedShown = null; return; }
+  const L = j.status.locked, key = `${j.id}|${L.path}|${L.attempt}`;
+  if (lockedShown === key && d.open) return;
+  lockedShown = key;
+  const prog = /\.(pst|ost)$/i.test(L.path) ? 'Outlook' : 'un autre programme';
+  $('#locked-text').replaceChildren(
+    h('div', {}, `Tâche « ${j.name} » : le fichier`),
+    h('div', {}, h('b', {}, L.path)),
+    h('div', {}, `est ouvert par ${prog}, qui en bloque la lecture.`),
+    h('div', { class: 'gap' }),
+    h('div', {}, L.attempt > 1 ? 'Fermez bien ce programme (vérifiez aussi près de l\'horloge), puis cliquez sur « Recommencer ».' : 'Fermez ce programme, puis cliquez sur « Recommencer ».'),
+    h('div', {}, '« Ignorer » : ce fichier n\'est pas copié (l\'erreur est notée), la synchronisation continue.'));
+  $('#locked-admin').hidden = !L.canAdmin;
+  $('#locked-all').checked = false;
+  const answer = async choice => {
+    try { await api('POST', `/api/jobs/${j.id}/locked`, { choice, all: choice === 'ignore' && $('#locked-all').checked }); } catch (e) { toast(e.message); }
+    d.close(); setTimeout(refresh, 150);
+  };
+  $('#locked-retry').onclick = () => answer('retry');
+  $('#locked-ignore').onclick = () => answer('ignore');
+  $('#locked-cancel').onclick = () => answer('cancel');
+  $('#locked-admin-btn').onclick = () => answer('admin');
+  d.oncancel = e => e.preventDefault(); // une réponse est attendue
+  if (!d.open) d.showModal();
+  $('#locked-retry').focus();
+}
+
+// mot de passe d'un fichier exporté : à choisir (export, avec confirmation) ou à saisir (import)
+function askFilePassword(creating) {
+  const d = $('#dlg-protect'), pw = $('#protect-pw'), pw2 = $('#protect-pw2'), msg = $('#protect-msg');
+  $('#protect-title').textContent = creating ? 'Protéger le fichier ?' : 'Fichier protégé';
+  $('#protect-text').textContent = creating
+    ? 'Le fichier contiendra les mots de passe SFTP. Vous pouvez le chiffrer avec un mot de passe : il faudra le saisir pour l\'importer. Sans lui, le fichier ne peut pas être ouvert : notez-le bien.'
+    : 'Ce fichier est protégé par un mot de passe : saisissez-le pour l\'importer.';
+  $('#protect-pw2-line').hidden = !creating;
+  $('#protect-none').hidden = !creating;
+  $('#protect-ok').textContent = creating ? 'Protéger' : 'Ouvrir';
+  pw.value = pw2.value = ''; msg.textContent = '';
+  return new Promise(resolve => {
+    const done = v => { d.close(); pw.value = pw2.value = ''; resolve(v); };
+    $('#protect-ok').onclick = () => {
+      if (pw.value.length < 4) { msg.textContent = '4 caractères au moins.'; return; }
+      if (creating && pw.value !== pw2.value) { msg.textContent = 'Les deux mots de passe sont différents.'; return; }
+      done(pw.value);
+    };
+    $('#protect-none').onclick = () => done('');
+    $('#protect-cancel').onclick = () => done(null);
+    pw.onkeydown = pw2.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#protect-ok').click(); } };
+    d.oncancel = () => resolve(null);
+    d.showModal(); pw.focus();
+  });
+}
+
+// ---------- Relance temporaire en administrateur (fichier verrouillé) ----------
+// Les tâches reprises sont finies (et plus rien ne tourne) : revenir au mode
+// normal, ou rester en administrateur.
+let tempAdminJobs = null, tempAdminSeen = false;
+const tempAdminStart = Date.now(); // pas avant : la tâche annulée juste avant la relance a un lastRun récent
+api('GET', '/api/info').then(i => { if (i.tempAdmin) tempAdminJobs = String(i.runJob).split(',').filter(Boolean); }).catch(() => {});
+async function checkTempAdmin() {
+  if (!tempAdminJobs) return;
+  const list = jobs.filter(x => tempAdminJobs.includes(x.id));
+  if (!list.length) { tempAdminJobs = null; return; }
+  if (jobs.some(isBusy)) { tempAdminSeen = true; return; } // file ou autre tâche en cours : attendre la fin de tout
+  if (list.some(j => j.lastRun && new Date(j.lastRun).getTime() > tempAdminStart)) tempAdminSeen = true; // finie entre deux rafraîchissements
+  if (!tempAdminSeen || document.querySelector('dialog[open]')) return;
+  tempAdminJobs = null;
+  api('POST', '/api/temp-admin-ack').catch(() => {});
+  const ran = j => j.lastRun && new Date(j.lastRun).getTime() > tempAdminStart && !/annul/i.test((j.status && j.status.message) || '');
+  const nCanceled = list.filter(j => !ran(j)).length;
+  const what = list.length === 1
+    ? `La tâche « ${list[0].name} » ${nCanceled ? 'a été annulée' : 'est finie'}.`
+    : `Les ${list.length} tâches reprises sont ${nCanceled ? `finies ou annulées (${nCanceled} annulée(s))` : 'finies'}.`;
+  const title = list.length === 1 ? (nCanceled ? 'Tâche annulée' : 'Tâche finie') : (nCanceled ? 'Tâches finies ou annulées' : 'Tâches finies');
+  const normal = await askChoice(`${what}\n\nSynkro avait été relancé en administrateur pour lire des fichiers bloqués. Le relancer maintenant en mode normal, ou continuer en administrateur ?\n\nEn administrateur, les fichiers bloqués sont lus dans un instantané du disque.`,
+    { title, ok: 'Relancer en mode normal', no: 'Continuer en administrateur' });
+  if (!normal) return;
+  try { await api('POST', '/api/restart-normal'); toast('Relance de Synkro en mode normal…'); }
+  catch (e) { toast(e.message); tempAdminJobs = list.map(j => j.id); tempAdminSeen = false; } // reproposer à la fin
 }

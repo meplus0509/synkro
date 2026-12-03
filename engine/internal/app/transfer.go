@@ -1,6 +1,10 @@
 package app
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/scrypt"
 )
 
 // Export et import de la configuration : une tâche, un groupe ou tout (tâches,
@@ -28,6 +34,86 @@ type ConfigFile struct {
 	Groups    []string          `json:"groups,omitempty"`
 	Schedules []Schedule        `json:"schedules,omitempty"`
 	Settings  map[string]string `json:"settings,omitempty"`
+	// Encrypted : contenu (tâches, groupes, planifications, réglages) chiffré par
+	// un mot de passe choisi à l'export ; les champs ci-dessus sont alors vides
+	Encrypted *Sealed `json:"encrypted,omitempty"`
+}
+
+// Sealed : données chiffrées en AES-256-GCM, clé tirée du mot de passe par scrypt.
+type Sealed struct {
+	KDF   string `json:"kdf"` // "scrypt"
+	N     int    `json:"n"`
+	R     int    `json:"r"`
+	P     int    `json:"p"`
+	Salt  string `json:"salt"`
+	Nonce string `json:"nonce"`
+	Data  string `json:"data"`
+}
+
+// contenu protégé d'un fichier exporté
+type sealedBody struct {
+	Jobs      []Job             `json:"jobs"`
+	Groups    []string          `json:"groups,omitempty"`
+	Schedules []Schedule        `json:"schedules,omitempty"`
+	Settings  map[string]string `json:"settings,omitempty"`
+}
+
+// ErrBadPassword : mot de passe du fichier exporté incorrect.
+var ErrBadPassword = errors.New("mot de passe incorrect")
+
+// Seal chiffre le contenu du fichier avec le mot de passe donné.
+func (cf *ConfigFile) Seal(password string) error {
+	if len(password) < 4 {
+		return errors.New("mot de passe trop court (4 caractères au moins)")
+	}
+	body, _ := json.Marshal(sealedBody{cf.Jobs, cf.Groups, cf.Schedules, cf.Settings})
+	sl := &Sealed{KDF: "scrypt", N: 1 << 15, R: 8, P: 1}
+	salt, nonce := make([]byte, 16), make([]byte, 12)
+	rand.Read(salt)
+	rand.Read(nonce)
+	key, err := scrypt.Key([]byte(password), salt, sl.N, sl.R, sl.P, 32)
+	if err != nil {
+		return err
+	}
+	blk, _ := aes.NewCipher(key)
+	gcm, _ := cipher.NewGCM(blk)
+	sl.Salt, sl.Nonce = base64.StdEncoding.EncodeToString(salt), base64.StdEncoding.EncodeToString(nonce)
+	sl.Data = base64.StdEncoding.EncodeToString(gcm.Seal(nil, nonce, body, []byte(configMagic)))
+	cf.Encrypted, cf.Jobs, cf.Groups, cf.Schedules, cf.Settings = sl, nil, nil, nil, nil
+	return nil
+}
+
+// Open déchiffre un fichier protégé par mot de passe.
+func (cf *ConfigFile) Open(password string) error {
+	sl := cf.Encrypted
+	if sl == nil {
+		return nil
+	}
+	if sl.KDF != "scrypt" || sl.N < 1024 || sl.N > 1<<20 || sl.R < 1 || sl.R > 32 || sl.P < 1 || sl.P > 16 {
+		return errors.New("chiffrement du fichier inconnu")
+	}
+	salt, e1 := base64.StdEncoding.DecodeString(sl.Salt)
+	nonce, e2 := base64.StdEncoding.DecodeString(sl.Nonce)
+	data, e3 := base64.StdEncoding.DecodeString(sl.Data)
+	if e1 != nil || e2 != nil || e3 != nil || len(nonce) != 12 {
+		return errors.New("fichier chiffré abîmé")
+	}
+	key, err := scrypt.Key([]byte(password), salt, sl.N, sl.R, sl.P, 32)
+	if err != nil {
+		return err
+	}
+	blk, _ := aes.NewCipher(key)
+	gcm, _ := cipher.NewGCM(blk)
+	plain, err := gcm.Open(nil, nonce, data, []byte(configMagic))
+	if err != nil {
+		return ErrBadPassword
+	}
+	var b sealedBody
+	if err := json.Unmarshal(plain, &b); err != nil {
+		return errors.New("fichier chiffré illisible")
+	}
+	cf.Jobs, cf.Groups, cf.Schedules, cf.Settings, cf.Encrypted = b.Jobs, b.Groups, b.Schedules, b.Settings, nil
+	return nil
 }
 
 // réglages propres à ce PC ou à l'affichage, jamais exportés
@@ -108,6 +194,12 @@ func ExportFileName(cf ConfigFile) string {
 
 // WriteExport écrit le fichier dans le dossier choisi (sans écraser un fichier existant).
 func WriteExport(dir string, cf ConfigFile) (string, error) {
+	return WriteExportAs(dir, cf, ExportFileName(cf))
+}
+
+// WriteExportAs : comme WriteExport, avec le nom de fichier choisi (calculé avant
+// le chiffrement, qui retire la liste des tâches).
+func WriteExportAs(dir string, cf ConfigFile, fileName string) (string, error) {
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("dossier introuvable : %s", dir)
 	}
@@ -115,7 +207,7 @@ func WriteExport(dir string, cf ConfigFile) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := strings.TrimSuffix(ExportFileName(cf), ".json")
+	base := strings.TrimSuffix(fileName, ".json")
 	p := filepath.Join(dir, base+".json")
 	for i := 2; ; i++ {
 		if _, err := os.Stat(p); err != nil {

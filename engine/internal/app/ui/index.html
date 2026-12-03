@@ -156,6 +156,7 @@
 <!-- Options générales -->
 <dialog id="dlg-options">
   <h2>Options</h2>
+  <nav class="tabs opt-tabs" id="opt-tabs"></nav>
   <fieldset>
     <legend>Général</legend>
     <label class="field inline">Langue :
@@ -178,13 +179,13 @@
     <div id="opt-shortcut-msg" class="muted"></div>
   </fieldset>
   <fieldset class="win-only">
-    <legend>Fichiers verrouillés (Volume Shadow Copy)</legend>
+    <legend data-tab="Fichiers verrouillés">Fichiers verrouillés (Volume Shadow Copy)</legend>
     <label class="check"><input type="checkbox" id="opt-vssLocked"> Copier les fichiers verrouillés <small>(lus dans un instantané du disque quand un autre programme les bloque)</small></label>
     <label class="check"><input type="checkbox" id="opt-vssSnapshot"> Instantané du dossier source avant la synchronisation <small>(tâches à sens unique : miroir et sauvegarde ; fichiers cohérents, jamais verrouillés)</small></label>
     <small class="muted" id="opt-admin-note"></small>
   </fieldset>
   <fieldset>
-    <legend>Journal (fichiers logs)</legend>
+    <legend data-tab="Journal">Journal (fichiers logs)</legend>
     <label class="check"><input type="checkbox" id="opt-logs"> Écrire le journal de Synkro <small>(dossier « logs » des données, fichier synkrod.log)</small></label>
     <label>Niveau de détail
       <select id="opt-logLevel">
@@ -210,6 +211,17 @@
   <fieldset>
     <legend>Clavier</legend>
     <button type="button" id="opt-keys">⌨ Voir les raccourcis clavier (F1)</button>
+  </fieldset>
+  <fieldset id="opt-about">
+    <legend data-tab="À propos">À propos de Synkro</legend>
+    <div class="about-head">
+      <div><b>Synkro</b> <span id="about-version"></span><br><small class="muted" id="about-build"></small></div></div>
+    <div>Site de téléchargement : <a href="#" id="about-site"></a></div>
+    <div><button type="button" id="about-check">🔄 Vérifier s'il y a une nouvelle version</button></div>
+    <div id="about-result" class="muted"></div>
+    <label class="field inline">Vérifier au démarrage :
+      <select id="opt-updateCheck"><option value="weekly">une fois par semaine</option><option value="monthly">une fois par mois</option><option value="off">jamais</option></select></label>
+    <small class="muted" id="about-last"></small>
   </fieldset>
   <div class="dlg-buttons"><button type="button" id="opt-cancel" class="ghost" hidden>Annuler</button>
     <button type="button" id="opt-close" class="primary">Fermer</button></div>
@@ -417,6 +429,19 @@
   </div>
 </dialog>
 
+<dialog id="dlg-protect">
+  <h2 id="protect-title">Protéger le fichier ?</h2>
+  <p id="protect-text">Le fichier contiendra les mots de passe SFTP. Vous pouvez le chiffrer avec un mot de passe : il faudra le saisir pour l'importer.</p>
+  <label class="field">Mot de passe du fichier<input type="password" id="protect-pw" autocomplete="new-password"></label>
+  <label class="field" id="protect-pw2-line">Confirmation<input type="password" id="protect-pw2" autocomplete="new-password"></label>
+  <div id="protect-msg" class="err-text"></div>
+  <div class="dlg-buttons">
+    <button type="button" id="protect-cancel" class="ghost">Annuler</button>
+    <button type="button" id="protect-none">Ne pas protéger</button>
+    <button type="button" id="protect-ok" class="primary">Protéger</button>
+  </div>
+</dialog>
+
 <dialog id="dlg-import">
   <h2>Importer une configuration</h2>
   <div id="import-info" class="muted"></div>
@@ -431,6 +456,21 @@
   <div class="dlg-buttons">
     <button type="button" id="import-cancel" class="ghost">Annuler</button>
     <button type="button" id="import-ok" class="primary">Importer</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-locked">
+  <h2>Fichier utilisé par un autre programme</h2>
+  <div id="locked-text" class="confirm-text"></div>
+  <div id="locked-admin" class="locked-admin" hidden>
+    <p><b>Le fichier est toujours bloqué.</b> Synkro peut se relancer en administrateur pour le lire dans un instantané du disque, même ouvert ; la tâche reprendra ensuite. Les cases « fichiers verrouillés » des Options restent décochées.</p>
+    <button type="button" id="locked-admin-btn" class="admin">Relancer Synkro en administrateur</button>
+  </div>
+  <label class="check"><input type="checkbox" id="locked-all"> Ignorer aussi les autres fichiers bloqués de cette tâche</label>
+  <div class="dlg-buttons">
+    <button type="button" id="locked-cancel" class="danger">Annuler la tâche</button>
+    <button type="button" id="locked-ignore">Ignorer</button>
+    <button type="button" id="locked-retry" class="primary">Recommencer</button>
   </div>
 </dialog>
 

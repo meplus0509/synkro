@@ -113,6 +113,22 @@ func (r *Runner) acquire(ctx context.Context, j Job) error {
 	}
 }
 
+// takeQueued retire de la file les tâches pas encore démarrées et les renvoie
+// dans l'ordre de la file (relance en administrateur : elles reprendront là-bas).
+func (r *Runner) takeQueued() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for _, id := range r.queueOrder {
+		if jr := r.runs[id]; jr != nil && jr.status.State == "queued" {
+			jr.status.State = "done"
+			jr.status.Message = "Reprendra après la relance en administrateur"
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func (r *Runner) release(id string) {
 	r.mu.Lock()
 	delete(r.active, id)
@@ -136,6 +152,9 @@ func (r *Runner) Queue(ids []string) error {
 		}
 		jobs = append(jobs, j)
 	}
+	r.mu.Lock()
+	r.queueOrder = append([]string(nil), ids...)
+	r.mu.Unlock()
 	for i, j := range jobs {
 		pos := i + 1
 		r.set(j.ID, func(jr *jobRun) {

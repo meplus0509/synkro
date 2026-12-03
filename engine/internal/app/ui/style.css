@@ -677,3 +677,17 @@ button.gv-card.on { border-color: var(--accent); background: var(--accent-soft);
 
 /* vitesse de la synchro en cours, à côté de Pause */
 #sel-speed { width: auto !important; flex: none; height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; cursor: pointer; }
+
+/* journal de la tâche (fenêtre de la tâche) et rotation des journaux (Options) */
+.job-log-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; }
+.job-log-line .check { margin: 0; }
+.job-log-line select { width: auto !important; flex: none; }
+.log-rot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 2px; }
+.log-rot input[type=number] { width: 5em !important; flex: none; }
+
+/* import d'une configuration */
+.import-list { max-height: 40vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0 10px; }
+.import-list .check { display: flex; gap: 8px; align-items: baseline; margin: 3px 0; }
+.import-list .sub { font-size: .85em; opacity: .7; }
+.import-head { margin-top: 8px; }
+#dlg-export, #dlg-import { max-width: 640px; }

@@ -142,6 +142,19 @@ func (x *executor) fileDone(path string) int64 {
 	return 0
 }
 
+// detail : ligne détaillée pour le journal du moteur et celui de la tâche.
+func (x *executor) detail(format string, args ...any) {
+	if Logf != nil {
+		Logf("[détail] "+format, args...)
+	}
+	if x.opt.Detail != nil {
+		x.opt.Detail(fmt.Sprintf(format, args...))
+	}
+}
+
+// Human : taille lisible pour le journal (« 1,5 Go »).
+func Human(n int64) string { return human(n) }
+
 // human : taille lisible pour le journal (1 décimale, unités de 1024).
 func human(n int64) string {
 	const u = "KMGT"
@@ -329,12 +342,12 @@ func (x *executor) copy(src, dst vfs.FS, p string, srcEntry vfs.Entry, dstExists
 	}
 	defer func() {
 		n := x.fileDone(p)
-		if Logf != nil && n > 0 {
+		if n > 0 {
 			el := time.Since(t0)
-			Logf("[détail] transfert %s : %s sur %s en %v · %s/s (%s)", p, human(n), human(srcEntry.Size), el.Round(100*time.Millisecond), human(int64(float64(n)/max(el.Seconds(), 0.001))), mode)
+			x.detail("transfert %s : %s sur %s en %v · %s/s (%s)", p, human(n), human(srcEntry.Size), el.Round(100*time.Millisecond), human(int64(float64(n)/max(el.Seconds(), 0.001))), mode)
 		}
 	}()
-	if srcEntry.Size >= 50<<20 && Logf != nil {
+	if srcEntry.Size >= 50<<20 && (Logf != nil || x.opt.Detail != nil) {
 		go func() {
 			t := time.NewTicker(30 * time.Second)
 			defer t.Stop()
@@ -345,7 +358,7 @@ func (x *executor) copy(src, dst vfs.FS, p string, srcEntry vfs.Entry, dstExists
 					return
 				case <-t.C:
 					n := x.fileDone(p)
-					Logf("[détail] transfert en cours %s : %s sur %s · %s/s sur les 30 dernières s (%s)", p, human(n), human(srcEntry.Size), human((n-prev)/30), mode)
+					x.detail("transfert en cours %s : %s sur %s · %s/s sur les 30 dernières s (%s)", p, human(n), human(srcEntry.Size), human((n-prev)/30), mode)
 					prev = n
 				}
 			}

@@ -41,6 +41,10 @@ Mode portable : posez un fichier vide nommé "portable" à côté de l'exécutab
 les données iront dans ./synkro-data (idéal sur clé USB).
 `
 
+// startupLaunch : lancé à l'ouverture de session Windows (Options), la fenêtre
+// démarre réduite au lieu de s'afficher
+var startupLaunch bool
+
 func main() {
 	// Double-clic sur l'exécutable (aucun argument) : on ouvre l'interface graphique.
 	if len(os.Args) < 2 {
@@ -50,6 +54,7 @@ func main() {
 	fl := flag.NewFlagSet(cmd, flag.ExitOnError)
 	data := fl.String("data", "", "dossier de données")
 	port := fl.Int("port", 0, "port d'écoute (0 = automatique)")
+	startup := fl.Bool("startup", false, "lancé à l'ouverture de session : fenêtre réduite")
 	// accepte « synkrod sync MonJob --data X » comme « synkrod sync --data X MonJob »
 	var pos []string
 	args := os.Args[2:]
@@ -62,6 +67,7 @@ func main() {
 		args = fl.Args()[1:]
 	}
 
+	startupLaunch = *startup
 	dir, err := app.DataDir(*data)
 	check(err)
 	// un seul Synkro à la fois par dossier de données (sinon deux instances
@@ -84,11 +90,10 @@ func main() {
 	check(err)
 	// Journal du moteur (logs/synkrod.log) + traces de plantage fatales (logs/crash.log).
 	app.ScrubLogs(dir) // anciens journaux : sans les noms d'utilisateur SFTP
-	// au-delà de 20 Mo, l'ancien journal est gardé à côté (synkrod.log.1)
-	if st, err := os.Stat(filepath.Join(dir, "logs", "synkrod.log")); err == nil && st.Size() > 20<<20 {
-		os.Rename(filepath.Join(dir, "logs", "synkrod.log"), filepath.Join(dir, "logs", "synkrod.log.1"))
-	}
-	if lf, err := os.OpenFile(filepath.Join(dir, "logs", "synkrod.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+	// journal du moteur : change de fichier selon la taille et la date (Options)
+	app.ApplyLogSettings(store.Settings())
+	app.MigrateOldLogs(dir)
+	if lf, err := app.OpenRotating(filepath.Join(dir, "logs", "synkrod.log")); err == nil {
 		log.SetOutput(app.LevelWriter{W: teeWriter{lf, os.Stderr}})
 	}
 	if cf, err := os.OpenFile(filepath.Join(dir, "logs", "crash.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {

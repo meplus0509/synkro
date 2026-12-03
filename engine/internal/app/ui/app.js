@@ -34,6 +34,8 @@ async function api(method, path, body) {
 
 // Les erreurs de l'interface sont envoyées au journal du moteur (analyse à distance).
 function clientLog(msg) {
+  // avertissement bénin du navigateur (redimensionnement), pas une erreur
+  if (/ResizeObserver loop/.test(String(msg))) return;
   try { fetch('/api/clientlog', { method: 'POST', headers: { 'X-Synkro-Token': TOKEN }, body: String(msg).slice(0, 3000) }); } catch {}
 }
 // Blocage de l'interface (plus de 2 s sans pouvoir répondre) : noté dans le
@@ -546,6 +548,7 @@ function showJobMenu(j, x, y, gname = null) {
     h('hr'),
     item('Modifier…', () => openForm(j), { disabled: busy }),
     item('Dupliquer…', () => openForm({ ...j, id: null, name: j.name + ' (copie)', lastRun: null }, true), {}),
+    item('Exporter…', () => exportConfig([j.id], `la tâche « ${j.name} »`)),
     h('hr'),
     item('Planifier…', () => openPlans('job', j.id, j.name)),
     h('hr'),
@@ -582,6 +585,8 @@ function showGroupMenu(key, label, list, x, y) {
     h('div', { class: 'ctx-title' }, (key === ALL ? 'Tout' : 'Groupe « ' + label + ' »') + ` · ${list.length} tâche(s)`),
     item(`Synchroniser les ${free.length} tâche(s) à la suite`, runAll, { disabled: !free.length }),
     item('Planifier…', () => openPlans('group', key === ALL ? '*' : label, key === ALL ? 'Tout' : 'groupe « ' + label + ' »')),
+    item(key === ALL ? 'Exporter toute la configuration…' : 'Exporter le groupe…', () => key === ALL ? exportConfig([], 'toute la configuration')
+      : exportConfig(list.map(j => j.id), `les ${list.length} tâche(s) du groupe « ${label} »`), { disabled: key !== ALL && !list.length }),
     key === ALL ? null : h('hr'),
     key === ALL ? null : item('Renommer…', async () => {
       const n = await askText('Renommer le groupe', 'Nouveau nom', label);
@@ -2225,6 +2230,9 @@ async function loadLog() {
   const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
   // en anglais : le journal (écrit en français par le moteur) est traduit ligne par ligne
   pre.textContent = txt ? (LANG === 'en' && window.trLog ? String(txt).split('\n').map(window.trLog).join('\n') : txt) : (LANG === 'en' ? 'Empty log.' : 'Journal vide.');
+  // journal désactivé dans la tâche : on le dit (les anciennes lignes restent lisibles)
+  const j = jobs.find(x => x.id === selected);
+  if (j && j.log === 'off') pre.textContent = (LANG === 'en' ? '⚠ This task\'s log is turned off (Edit task › “Write this task\'s log”).\n\n' : '⚠ Le journal de cette tâche est désactivé (Modifier la tâche › « Écrire le journal de cette tâche »).\n\n') + pre.textContent;
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
@@ -2487,6 +2495,10 @@ function openForm(job, isCopy) {
   form.onStart.checked = !!(job && job.onStart);
   form.onLogoff.checked = !!(job && job.onLogoff);
   form.autoClear.checked = !!(job && job.autoClear);
+  // journal de la tâche : activé et « normal » par défaut
+  form.logOn.checked = !(job && job.log === 'off');
+  form.logLevel.value = job && job.log === 'detail' ? 'detail' : '';
+  form.logLevel.disabled = !form.logOn.checked;
   form.maxChanges.value = o.maxChanges || 0;
   form.copyCreated.checked = !!o.copyCreated;
   form.copyAttrs.checked = !!o.copyAttrs;
@@ -2592,6 +2604,7 @@ form.onsubmit = async ev => {
     onStart: form.onStart.checked,
     onLogoff: form.onLogoff.checked,
     autoClear: form.autoClear.checked,
+    log: form.logOn.checked ? form.logLevel.value : 'off',
   };
   // Corbeille désactivée alors qu'elle contient des sauvegardes : on prévient et on
   // propose de les supprimer.
@@ -2716,7 +2729,8 @@ api('GET', '/api/info').then(i => {
 // Options : les changements restent en attente (optPending) jusqu'à « Enregistrer » ;
 // « Annuler » (ou Échap) les abandonne.
 let optPending = {};
-const OPT_DEF = { units: 'kb', theme: 'system', taskbar: 'on', tray: 'off', closeToTray: 'off', vssLocked: 'off', vssSnapshot: 'off', logs: 'off', logLevel: 'info' };
+$('#job-form').logOn.addEventListener('change', e => { $('#job-form').logLevel.disabled = !e.target.checked; });
+const OPT_DEF = { units: 'kb', theme: 'system', taskbar: 'on', tray: 'off', closeToTray: 'off', vssLocked: 'off', vssSnapshot: 'off', logs: 'off', logLevel: 'info', autostart: 'off', logMaxMB: '10', logDays: '7', logKeep: '5' };
 const optSaved = k => settings[k] || OPT_DEF[k];
 const optVal = k => k in optPending ? optPending[k] : optSaved(k);
 function setOpt(k, v) {
@@ -2731,6 +2745,8 @@ function fillOptions() {
   $('#opt-tray').checked = on('tray') || on('closeToTray') || !on('taskbar');
   $('#opt-tray').disabled = on('closeToTray') || !on('taskbar');
   $('#opt-closeToTray').checked = on('closeToTray');
+  $('#opt-autostart').checked = on('autostart');
+  for (const k of ['logMaxMB', 'logDays', 'logKeep']) $('#opt-' + k).value = optVal(k);
   $('#opt-vssLocked').checked = on('vssLocked');
   $('#opt-vssSnapshot').checked = on('vssSnapshot');
   // journal : désactivé par défaut, niveau « normal » par défaut
@@ -2741,8 +2757,8 @@ function fillOptions() {
   if (sysInfo.debugForced) { $('#opt-logs').checked = true; $('#opt-logLevel').value = 'debug'; }
   $('#opt-log-note').textContent = sysInfo.debugForced
     ? '⚠ Journal détaillé imposé par le fichier « debug » placé à côté de Synkro.exe : supprimez ce fichier pour utiliser ces réglages.'
-    : !on('logs') ? 'Aucun journal n\'est écrit (le journal de chaque tâche, onglet « Journal », est toujours tenu ; les plantages restent notés dans crash.log).'
-    : 'Le journal de chaque tâche (onglet « Journal ») est toujours tenu, quel que soit ce réglage.';
+    : !on('logs') ? 'Le journal de Synkro n\'est pas écrit (les plantages restent notés dans crash.log). Le journal de chaque tâche se règle dans la tâche.'
+    : 'Le journal de chaque tâche (onglet « Journal ») se règle dans la tâche elle-même.';
   const win = sysInfo.os === 'windows';
   $$('#dlg-options .win-only').forEach(f => f.classList.toggle('disabled', !win));
   $$('#dlg-options .win-only input, #dlg-options .win-only button').forEach(x => { if (!win) x.disabled = true; });
@@ -2798,7 +2814,13 @@ $('#dlg-options').addEventListener('close', () => {
 $('#opt-units').onchange = e => setOpt('units', e.target.value);
 $('#opt-theme').onchange = e => setOpt('theme', e.target.value);
 $('#opt-logLevel').onchange = e => setOpt('logLevel', e.target.value);
-for (const k of ['taskbar', 'tray', 'closeToTray', 'vssLocked', 'vssSnapshot', 'logs']) $('#opt-' + k).onchange = e => setOpt(k, e.target.checked ? 'on' : 'off');
+for (const k of ['taskbar', 'tray', 'closeToTray', 'vssLocked', 'vssSnapshot', 'logs', 'autostart']) $('#opt-' + k).onchange = e => setOpt(k, e.target.checked ? 'on' : 'off');
+// rotation des journaux : valeurs numériques bornées
+const ROT_LIM = { logMaxMB: [1, 1000], logDays: [0, 365], logKeep: [1, 100] };
+for (const [k, [lo, hi]] of Object.entries(ROT_LIM)) $('#opt-' + k).onchange = e => {
+  const n = Math.min(hi, Math.max(lo, parseInt(e.target.value, 10) || 0));
+  setOpt(k, String(n));
+};
 // raccourcis bureau / menu Démarrer : « Ajouter… » ou « Supprimer… » selon qu'il existe
 const SC = { desktop: ['#opt-shortcut', 'Ajouter un raccourci sur le bureau', 'Supprimer le raccourci du bureau'],
   startmenu: ['#opt-startmenu', 'Ajouter au menu Démarrer', 'Retirer du menu Démarrer'] };
@@ -3048,3 +3070,102 @@ function saveGvCols(w) { try { localStorage.setItem('synkro-gv-cols', JSON.strin
     });
   });
 })();
+
+// ---------- Export / import de la configuration ----------
+function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
+const modeName = m => (MODES[m] || ['', m])[1];
+function hasSecret(j) {
+  return [j.left, j.right].some(e => e && e.sftp && (e.sftp.password || e.sftp.keyPassphrase));
+}
+// mots de passe : demandés seulement s'il y en a à exporter
+function askPasswords(what) {
+  const d = $('#dlg-export');
+  $('#export-text').replaceChildren(h('div', {}, 'Exporter ' + what + '.'));
+  return new Promise(resolve => {
+    const done = v => { d.close(); resolve(v); };
+    $('#export-with').onclick = () => done(true);
+    $('#export-without').onclick = () => done(false);
+    $('#export-cancel').onclick = () => done(null);
+    d.oncancel = () => resolve(null);
+    d.showModal(); $('#export-without').focus();
+  });
+}
+function infoBox(text, title) {
+  const no = $('#confirm-no'); no.hidden = true;
+  return askConfirm(text, { title, ok: 'OK' }).finally(() => { no.hidden = false; });
+}
+async function exportConfig(ids, what) {
+  const list = ids.length ? jobs.filter(j => ids.includes(j.id)) : jobs;
+  let passwords = false;
+  if (list.some(hasSecret)) {
+    passwords = await askPasswords(what);
+    if (passwords === null) return;
+  }
+  const dir = await browseFolder(lsGet('synkro-export-dir') || '', null, 'Enregistrer le fichier dans…');
+  if (!dir) return;
+  try {
+    const r = await api('POST', '/api/export', { ids, passwords, dir });
+    lsSet('synkro-export-dir', dir);
+    const pw = !list.some(hasSecret) ? '' : passwords ? ', mots de passe compris' : ', sans les mots de passe';
+    await infoBox(`${r.jobs} tâche(s) exportée(s)${pw}.\n\nFichier : ${r.path}`, 'Export terminé');
+  } catch (e) { toast(e.message); }
+}
+$('#opt-export').onclick = () => exportConfig([], 'toute la configuration');
+$('#opt-import').onclick = () => { const f = $('#import-file'); f.value = ''; f.click(); };
+$('#import-file').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  let text, cf;
+  try { text = await file.text(); cf = JSON.parse(text); } catch { toast('Fichier illisible : ce n\'est pas une configuration Synkro.'); return; }
+  if (!cf || cf.synkro !== 'synkro-configuration' || !Array.isArray(cf.jobs)) { toast('Ce fichier n\'est pas une configuration exportée par Synkro.'); return; }
+  openImport(text, cf, file.name);
+};
+function openImport(text, cf, fname) {
+  const d = $('#dlg-import');
+  const when = cf.exported ? new Date(cf.exported).toLocaleString() : '?';
+  $('#import-info').textContent = `${fname} · exporté le ${when}${cf.machine ? ' depuis ' + cf.machine : ''} · ${cf.jobs.length} tâche(s)` +
+    (cf.passwords ? ' · mots de passe inclus' : ' · sans les mots de passe');
+  const names = new Set(jobs.map(j => j.name.toLowerCase()));
+  const boxes = cf.jobs.map(j => {
+    const cb = h('input', { type: 'checkbox', checked: '' });
+    cb.dataset.id = j.id;
+    const dup = names.has(j.name.toLowerCase());
+    return h('label', { class: 'check' }, cb, h('span', {}, j.name, ' ',
+      h('span', { class: 'sub' }, `${modeName(j.options.mode)}${dup ? ' · déjà présente' : ''}`)));
+  });
+  $('#import-list').replaceChildren(...boxes);
+  const all = $('#import-all'); all.checked = true;
+  all.onchange = () => boxes.forEach(b => { $('input', b).checked = all.checked; });
+  boxes.forEach(b => { $('input', b).onchange = () => { all.checked = boxes.every(x => $('input', x).checked); }; });
+  const hasSettings = cf.all && cf.settings && Object.keys(cf.settings).length;
+  $('#import-settings-line').hidden = !hasSettings; $('#import-settings').checked = false;
+  $('#import-cancel').onclick = () => d.close();
+  $('#import-ok').onclick = async () => {
+    const sel = boxes.map(b => $('input', b)).filter(c => c.checked).map(c => c.dataset.id);
+    if (!sel.length && !$('#import-settings').checked) { toast('Cochez au moins une tâche.'); return; }
+    const options = { jobs: sel.length === boxes.length ? [] : sel, replace: $('input[name=import-dup]:checked').value === 'replace',
+      settings: !!hasSettings && $('#import-settings').checked };
+    if (!sel.length) options.jobs = ['-']; // réglages seulement
+    try {
+      const r = await api('POST', '/api/import', { content: text, options });
+      for (const k of ['added', 'replaced', 'renamed', 'needPassword', 'warnings']) r[k] = r[k] || [];
+      d.close();
+      const L = [];
+      // une tâche renommée n'est citée qu'une fois (« Nom → Nom (2) »)
+      const renamedTo = new Set(r.renamed.map(x => x.split(' → ').pop()));
+      const added = r.added.filter(n => !renamedTo.has(n));
+      if (added.length) L.push(`Ajoutée(s) : ${added.join(', ')}`);
+      if (r.renamed.length) L.push(`Ajoutée(s) sous un autre nom (le nom existait déjà) : ${r.renamed.join(' ; ')}`);
+      if (r.replaced.length) L.push(`Remplacée(s) : ${r.replaced.join(', ')}`);
+      if (r.groups) L.push(`${r.groups} groupe(s) créé(s)`);
+      if (r.schedules) L.push(`${r.schedules} planification(s) reprise(s)`);
+      if (r.settings) L.push('Réglages des Options repris');
+      if (r.needPassword.length) L.push('', `⚠ Mot de passe à saisir (Modifier la tâche) : ${r.needPassword.join(', ')}`);
+      if (r.warnings && r.warnings.length) L.push('', ...r.warnings.map(w => '⚠ ' + w));
+      if (r.settings) { try { syncLocalSettings(await api('GET', '/api/settings')); } catch {} }
+      refresh();
+      await infoBox(L.join('\n') || 'Rien n\'a été importé.', 'Import terminé');
+    } catch (e) { toast(e.message); }
+  };
+  d.showModal();
+}

@@ -54,11 +54,25 @@ func openWindow(url string, store *app.Store, runner *app.Runner) {
 	}
 	defer w.Destroy()
 	// fenêtre agrandie : s'adapte à tous les écrans
-	syscall.NewLazyDLL("user32.dll").NewProc("ShowWindow").Call(uintptr(w.Window()), 3 /* SW_MAXIMIZE */)
+	if !startupLaunch {
+		syscall.NewLazyDLL("user32.dll").NewProc("ShowWindow").Call(uintptr(w.Window()), 3 /* SW_MAXIMIZE */)
+	}
 	w.Navigate(url)
-	log.Printf("fenêtre : affichée")
 	shell := newWinShell(w, store, runner)
 	defer shell.close()
+	if startupLaunch {
+		// ouverture de session : Synkro démarre discrètement, près de l'horloge si
+		// l'icône y est, sinon réduit dans la barre des tâches
+		if shell.tray {
+			pShowWindow.Call(shell.hwnd, swHide)
+			log.Printf("fenêtre : lancée à l'ouverture de session, réduite près de l'horloge")
+		} else {
+			pShowWindow.Call(shell.hwnd, 7 /* SW_SHOWMINNOACTIVE */)
+			log.Printf("fenêtre : lancée à l'ouverture de session, réduite dans la barre des tâches")
+		}
+	} else {
+		log.Printf("fenêtre : affichée")
+	}
 	w.Run()
 	log.Printf("fenêtre : fermée")
 }

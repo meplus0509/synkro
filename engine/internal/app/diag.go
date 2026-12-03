@@ -42,6 +42,7 @@ func init() { logOn.Store(false); logLevel.Store(LogInfo) }
 // ApplyLogSettings applique les réglages du journal (au démarrage et à chaque
 // changement dans les Options).
 func ApplyLogSettings(m map[string]string) {
+	applyRotation(m)
 	on := m["logs"] == "on" // désactivé par défaut : à activer dans les Options
 	lvl := int32(LogInfo)
 	switch m["logLevel"] {
@@ -198,6 +199,8 @@ func ScrubLogs(dataDir string) {
 	files, _ := filepath.Glob(filepath.Join(dir, "*.log"))
 	old, _ := filepath.Glob(filepath.Join(dir, "*.log.1"))
 	files = append(files, old...)
+	dated, _ := filepath.Glob(filepath.Join(dir, "*.*.log"))
+	files = append(files, dated...)
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil || !re.Match(b) {

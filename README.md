@@ -33,7 +33,10 @@ installer/               script de l'installateur (NSIS)
 - Lancement automatique : sur changement de fichier, à la connexion d'une clé ou d'un serveur, au démarrage, périodiquement, à la fermeture de session ; **planifications** à date et heure ; **groupes** de tâches lancées à la suite.
 - Interface en français et en anglais, thème clair ou sombre, icône près de l'horloge.
 - Liste des tâches chiffrée au repos (`data.db`, AES-256-GCM ; clé dans `settings.json`).
-- Journal par tâche et journal général `synkrod.log` (désactivé par défaut, trois niveaux de détail).
+- Journal de chaque tâche (normal, détaillé ou désactivé, réglé dans la tâche) et journal général `synkrod.log` (désactivé par défaut, trois niveaux de détail), avec un résumé d'avancement chaque minute pendant les passages longs.
+- **Rotation des journaux** : nouveau fichier au-delà d'une taille ou tous les N jours, anciens fichiers limités en nombre (Options).
+- **Export / import de la configuration** (une tâche, un groupe ou tout), mots de passe SFTP inclus seulement si on le demande.
+- **Lancement à l'ouverture de session Windows** (Options), fenêtre réduite.
 
 ## Compiler
 
@@ -45,7 +48,7 @@ $env:GOOS="windows"; $env:GOARCH="amd64"
 go build -ldflags "-H windowsgui -X main.defaultCmd=window -X synkro/internal/app.Build=2026-11-25" -o Synkro.exe ./cmd/synkrod
 ```
 
-Le numéro de version est `Version` dans `engine/internal/app/api.go` : il doit correspondre à celui de l'installateur.
+Le numéro de version est `Version` dans `engine/internal/app/api.go` : il doit correspondre à celui de l'installateur et à celui des informations de l'exécutable (`engine/cmd/synkrod/res/winres.json`, transformé en `rsrc_windows_amd64.syso` par [go-winres](https://github.com/tc-hib/go-winres) : `go-winres make --in res/winres.json --arch amd64 --out rsrc`).
 
 ## Créer l'installateur
 
@@ -53,10 +56,10 @@ Prérequis : [NSIS](https://nsis.sourceforge.io/) 3. Copier `Synkro.exe` dans `i
 
 ```powershell
 cd installer
-makensis -DVERSION=0.1.1 -DEXE=Synkro.exe synkro.nsi
+makensis -DVERSION=0.1.2 -DEXE=Synkro.exe synkro.nsi
 ```
 
-Résultat : `SynkroSetup-0.1.1.exe`. L'installateur propose le mode installé (`C:\Program Files\Synkro`, avec autorisation administrateur) ou portable (`Bureau\Synkro`), détecte une installation existante pour la mettre à jour, et s'inscrit dans Paramètres › Applications pour la désinstallation.
+Résultat : `SynkroSetup-0.1.2.exe`. L'installateur propose le mode installé (`C:\Program Files\Synkro`, avec autorisation administrateur) ou portable (`Bureau\Synkro`), détecte une installation existante pour la mettre à jour, et s'inscrit dans Paramètres › Applications pour la désinstallation.
 
 ## Tests
 

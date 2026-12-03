@@ -107,6 +107,9 @@ type Job struct {
 	// LastScan : nombre d'éléments lus à gauche et à droite lors de la dernière
 	// analyse (sert à estimer le pourcentage de la suivante)
 	LastScan [2]int `json:"lastScan,omitempty"`
+	// Log : journal de la tâche — "" (normal, par défaut), "detail" (détaillé :
+	// raison de chaque action, débit de chaque transfert) ou "off" (aucun journal)
+	Log string `json:"log,omitempty"`
 }
 
 // Store gère le dossier de données : data.db (jobs, chiffré), settings.json
@@ -120,6 +123,9 @@ type Store struct {
 	groups  []string   // groupes de tâches créés (dans l'ordre d'affichage)
 	plans   []Schedule // planifications (tâches et groupes)
 	key     []byte
+	// logModes : réglage du journal de chaque tâche (id → Job.Log), lu sans
+	// prendre s.mu par AppendLog
+	logModes sync.Map
 	// FirstRun : pas de settings.json à l'ouverture (tout premier lancement) ;
 	// l'interface ouvre alors les Options (voir FirstRunDone)
 	FirstRun bool
@@ -197,6 +203,7 @@ func OpenStore(dir string) (*Store, error) {
 			return nil, fmt.Errorf("liste des jobs illisible : %w", err)
 		}
 		s.jobs, s.groups, s.plans = db.Jobs, db.Groups, db.Plans
+		s.refreshLogModes()
 		for _, j := range s.jobs { // ancien format : un seul groupe
 			if j.Group != "" {
 				if !hasGroup(j.Groups, j.Group) {
@@ -277,6 +284,7 @@ func (s *Store) decrypt(v string) (string, error) {
 }
 
 func (s *Store) saveLocked() error {
+	s.refreshLogModes()
 	// le nom d'utilisateur SFTP est chiffré dans le fichier (en clair en mémoire)
 	out := make([]Job, len(s.jobs))
 	for i, j := range s.jobs {
@@ -408,6 +416,9 @@ func (s *Store) Get(id string) (Job, error) {
 
 func validate(j *Job) error {
 	j.Name = strings.TrimSpace(j.Name)
+	if j.Log != "detail" && j.Log != "off" {
+		j.Log = ""
+	}
 	if j.Name == "" {
 		return errors.New("le nom est obligatoire")
 	}
@@ -631,22 +642,57 @@ func (s *Store) encryptOldStates() {
 	}
 }
 
-// AppendLog ajoute des lignes au journal du job.
-func (s *Store) AppendLog(id string, lines ...string) {
-	f, err := os.OpenFile(filepath.Join(s.Dir, "logs", id+".log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	ts := time.Now().Format("2006-01-02 15:04:05")
-	for _, l := range lines {
-		fmt.Fprintf(f, "%s  %s\n", ts, l)
+func (s *Store) refreshLogModes() {
+	for _, j := range s.jobs {
+		s.logModes.Store(j.ID, j.Log)
 	}
 }
 
-// ReadLog renvoie la fin du journal (au plus maxBytes).
+// JobLogMode : réglage du journal de la tâche ("", "detail" ou "off").
+func (s *Store) JobLogMode(id string) string {
+	if v, ok := s.logModes.Load(id); ok {
+		return v.(string)
+	}
+	return ""
+}
+
+func (s *Store) jobLogPath(id string) string { return filepath.Join(s.Dir, "logs", id+".log") }
+
+// AppendLog ajoute des lignes au journal du job (rien si le journal de la tâche
+// est désactivé). Le fichier change selon la taille et la date (logrotate.go).
+func (s *Store) AppendLog(id string, lines ...string) {
+	if s.JobLogMode(id) == "off" || len(lines) == 0 {
+		return
+	}
+	var b strings.Builder
+	ts := time.Now().Format("2006-01-02 15:04:05")
+	for _, l := range lines {
+		fmt.Fprintf(&b, "%s  %s\n", ts, l)
+	}
+	appendRotating(s.jobLogPath(id), []byte(b.String()))
+}
+
+// AppendDetail : lignes écrites seulement si le journal de la tâche est « détaillé ».
+func (s *Store) AppendDetail(id string, lines ...string) {
+	if s.JobLogMode(id) == "detail" {
+		s.AppendLog(id, lines...)
+	}
+}
+
+// ReadLog renvoie la fin du journal (au plus maxBytes), en reprenant la fin du
+// fichier précédent si le journal vient de changer de fichier.
 func (s *Store) ReadLog(id string, maxBytes int64) string {
-	f, err := os.Open(filepath.Join(s.Dir, "logs", id+".log"))
+	out := tailFile(s.jobLogPath(id), maxBytes)
+	if int64(len(out)) < maxBytes/2 {
+		if old := rotated(strings.TrimSuffix(s.jobLogPath(id), ".log")); len(old) > 0 {
+			out = tailFile(old[len(old)-1], maxBytes-int64(len(out))) + out
+		}
+	}
+	return out
+}
+
+func tailFile(path string, maxBytes int64) string {
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
@@ -919,6 +965,13 @@ func (s *Store) SetSettings(in map[string]string) (map[string]string, error) {
 		if n, err := strconv.Atoi(v); k == "sideWidth" && err == nil && n >= 180 && n <= 700 {
 			cur[k] = v
 		}
+		// rotation des journaux : taille max (Mo), durée (jours, 0 = jamais), anciens fichiers gardés
+		lim := map[string][2]int{"logMaxMB": {1, 1000}, "logDays": {0, 365}, "logKeep": {1, 100}}
+		if r, ok := lim[k]; ok {
+			if n, err := strconv.Atoi(v); err == nil && n >= r[0] && n <= r[1] {
+				cur[k] = strconv.Itoa(n)
+			}
+		}
 	}
 	err := s.writeSettings(cur)
 	delete(cur, settingsKey)
@@ -938,6 +991,13 @@ var ShortcutPath func(where string) (string, error)
 
 // OnSettings est appelé après chaque changement de réglages (fenêtre Windows…).
 var OnSettings func(map[string]string)
+
+// AutostartGet / AutostartSet : lancement de Synkro à l'ouverture de session
+// (Windows : clé Run du registre de l'utilisateur) ; nil ailleurs.
+var (
+	AutostartGet func() bool
+	AutostartSet func(on bool) error
+)
 
 func copyMap(m map[string]string) map[string]string {
 	c := make(map[string]string, len(m))

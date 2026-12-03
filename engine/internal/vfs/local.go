@@ -123,16 +123,57 @@ func (l *Local) Stat(p string) (Entry, error) {
 
 func (l *Local) Open(p string) (io.ReadCloser, error) {
 	f, err := os.Open(l.rabs(p))
-	if err != nil && l.Shadows != nil && l.read == "" && isLocked(err) {
-		// fichier verrouillé par un autre programme : lu dans un instantané du disque
-		sp, e2 := l.Shadows.Path(l.abs(p))
-		if e2 != nil {
-			return nil, fmt.Errorf("%w (copie des fichiers verrouillés impossible : %v)", err, e2)
-		}
-		return os.Open(sp)
+	if err != nil && isLocked(err) {
+		return l.openShadow(p, err)
 	}
-	return f, err
+	if err != nil {
+		return nil, err
+	}
+	// Outlook ouvre ses .pst/.ost en laissant l'ouverture réussir mais verrouille
+	// des plages du fichier : l'erreur n'arrive qu'à la première lecture
+	return &lockedRetry{f: f, l: l, p: p}, nil
 }
+
+// openShadow : fichier verrouillé par un autre programme, lu dans un instantané
+// du disque si l'option est active ; sinon une erreur qui dit quoi faire.
+func (l *Local) openShadow(p string, err error) (io.ReadCloser, error) {
+	if l.Shadows == nil || l.read != "" {
+		return nil, fmt.Errorf("%w — fichier ouvert par un autre programme (Outlook ?) : fermez-le, ou cochez « Copier les fichiers verrouillés » dans les Options et lancez Synkro en administrateur", err)
+	}
+	sp, e2 := l.Shadows.Path(l.abs(p))
+	if e2 != nil {
+		return nil, fmt.Errorf("%w (copie des fichiers verrouillés impossible : %v)", err, e2)
+	}
+	return os.Open(sp)
+}
+
+// lockedRetry : si la toute première lecture échoue sur un verrou, le fichier
+// est rouvert depuis l'instantané (rien n'a encore été lu).
+type lockedRetry struct {
+	f    io.ReadCloser
+	l    *Local
+	p    string
+	read bool
+}
+
+func (r *lockedRetry) Read(b []byte) (int, error) {
+	n, err := r.f.Read(b)
+	if err != nil && !r.read && n == 0 && isLocked(err) {
+		f2, e2 := r.l.openShadow(r.p, err)
+		if e2 != nil {
+			return 0, e2
+		}
+		r.f.Close()
+		r.f = f2
+		n, err = r.f.Read(b)
+	}
+	if n > 0 {
+		r.read = true
+	}
+	return n, err
+}
+
+func (r *lockedRetry) Close() error { return r.f.Close() }
 
 // ErrRootGone : le dossier du job a disparu (clé débranchée, partage déconnecté).
 // On ne le recrée jamais : ce serait écrire au mauvais endroit.

@@ -554,7 +554,7 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, s.Store.Settings())
+		writeJSON(w, 200, withAutostart(s.Store.Settings()))
 	})
 	mux.HandleFunc("PUT /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]string
@@ -562,12 +562,25 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, 400, "requête invalide")
 			return
 		}
+		// lancement à l'ouverture de session : dans le registre, pas dans settings.json
+		if v, ok := in["autostart"]; ok {
+			delete(in, "autostart")
+			if AutostartSet == nil {
+				writeErr(w, 400, "lancement à l'ouverture de session : Windows seulement")
+				return
+			}
+			if err := AutostartSet(v == "on"); err != nil {
+				writeErr(w, 500, "lancement à l'ouverture de session : "+err.Error())
+				return
+			}
+			log.Printf("lancement à l'ouverture de session Windows : %s", map[bool]string{true: "activé", false: "désactivé"}[v == "on"])
+		}
 		out, err := s.Store.SetSettings(in)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
-		writeJSON(w, 200, out)
+		writeJSON(w, 200, withAutostart(out))
 	})
 	// raccourcis : existe-t-il ? (GET) / le supprimer (DELETE)
 	mux.HandleFunc("GET /api/shortcut", func(w http.ResponseWriter, r *http.Request) {
@@ -609,8 +622,63 @@ func (s *Server) Handler() http.Handler {
 		log.Printf("raccourci créé : %s", p)
 		writeJSON(w, 200, map[string]string{"path": p})
 	})
+	// export de la configuration (une ou plusieurs tâches, ou tout) dans un dossier choisi
+	mux.HandleFunc("POST /api/export", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			IDs       []string `json:"ids"`
+			Passwords bool     `json:"passwords"`
+			Dir       string   `json:"dir"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Dir == "" {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		cf, err := s.Store.Export(in.IDs, in.Passwords)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		p, err := WriteExport(in.Dir, cf)
+		if err != nil {
+			writeErr(w, 500, "export : "+err.Error())
+			return
+		}
+		log.Printf("configuration exportée : %d tâche(s), mots de passe %s → %s", len(cf.Jobs), map[bool]string{true: "inclus", false: "non inclus"}[in.Passwords], p)
+		writeJSON(w, 200, map[string]any{"path": p, "jobs": len(cf.Jobs)})
+	})
+	// import : le contenu du fichier choisi, et ce qu'il faut en reprendre
+	mux.HandleFunc("POST /api/import", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Content string        `json:"content"`
+			Options ImportOptions `json:"options"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 20<<20)).Decode(&in); err != nil {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		cf, err := ParseConfig([]byte(in.Content))
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		res, err := s.Store.Import(cf, in.Options)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		log.Printf("configuration importée : %d ajoutée(s), %d remplacée(s), %d planification(s), réglages %v", len(res.Added), len(res.Replaced), res.Schedules, res.Settings)
+		writeJSON(w, 200, res)
+	})
 	mux.HandleFunc("POST /api/clientlog", clientLog)
 	return logRequests(s.guard(mux))
+}
+
+// withAutostart ajoute aux réglages l'état réel du lancement à l'ouverture de session.
+func withAutostart(m map[string]string) map[string]string {
+	if AutostartGet != nil {
+		m["autostart"] = map[bool]string{true: "on", false: "off"}[AutostartGet()]
+	}
+	return m
 }
 
 // withSecrets complète un côté reçu de l'interface : un mot de passe masqué est
@@ -646,7 +714,7 @@ func (s *Server) withSecrets(jobID, side string, ep Endpoint) Endpoint {
 
 // Version de l'application.
 // Version : numéro affiché (peut être fixé à la compilation, -X synkro/internal/app.Version=…).
-var Version = "0.1.1"
+var Version = "0.1.2"
 
 // Build : date de compilation (fixée à la compilation, -X synkro/internal/app.Build=…).
 var Build = "dev"

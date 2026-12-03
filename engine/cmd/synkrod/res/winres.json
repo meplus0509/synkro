@@ -1,0 +1,22 @@
+{
+  "RT_GROUP_ICON": { "#1": { "0409": "synkro.ico" } },
+  "RT_VERSION": {
+    "#1": {
+      "0000": {
+        "fixed": { "file_version": "0.1.2.0", "product_version": "0.1.2.0" },
+        "info": {
+          "040c": {
+            "CompanyName": "Synkro",
+            "FileDescription": "Synkro",
+            "FileVersion": "0.1.2",
+            "InternalName": "Synkro",
+            "LegalCopyright": "Synkro — écrit avec l'aide de Claude (Anthropic)",
+            "OriginalFilename": "Synkro.exe",
+            "ProductName": "Synkro",
+            "ProductVersion": "0.1.2"
+          }
+        }
+      }
+    }
+  }
+}

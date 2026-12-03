@@ -171,6 +171,7 @@
     <label class="check"><input type="checkbox" id="opt-taskbar"> Afficher l'icône dans la barre des tâches</label>
     <label class="check"><input type="checkbox" id="opt-tray"> Afficher l'icône dans la zone de notification (près de l'horloge)</label>
     <label class="check"><input type="checkbox" id="opt-closeToTray"> Réduire Synkro dans la zone de notification à la fermeture de la fenêtre</label>
+    <label class="check"><input type="checkbox" id="opt-autostart"> Lancer Synkro à l'ouverture de session Windows <small>(réduit, prêt pour les planifications)</small></label>
     <small class="muted" id="opt-tray-note"></small>
     <div><button type="button" id="opt-shortcut">Ajouter un raccourci sur le bureau</button>
       <button type="button" id="opt-startmenu">Ajouter au menu Démarrer</button></div>
@@ -192,6 +193,19 @@
         <option value="debug">Détaillé (débogage : tout, y compris chaque fichier)</option>
       </select></label>
     <small class="muted" id="opt-log-note"></small>
+    <div class="log-rot"><span>Nouveau fichier de journal au-delà de</span>
+      <input type="number" id="opt-logMaxMB" min="1" max="1000" value="10"> Mo, ou tous les
+      <input type="number" id="opt-logDays" min="0" max="365" value="7"> jours <small>(0 = selon la taille seulement)</small></div>
+    <div class="log-rot"><span>Anciens fichiers gardés (par journal) :</span>
+      <input type="number" id="opt-logKeep" min="1" max="100" value="5"></div>
+    <small class="muted">S'applique au journal de Synkro et à ceux des tâches (dossier « logs »).</small>
+  </fieldset>
+  <fieldset>
+    <legend>Configuration</legend>
+    <div><button type="button" id="opt-export">⤓ Exporter toute la configuration…</button>
+      <button type="button" id="opt-import">⤒ Importer…</button></div>
+    <small class="muted">Tâches, groupes, planifications et réglages, dans un fichier .json : pour une sauvegarde ou pour un autre PC. Une seule tâche : clic droit sur la tâche › Exporter.</small>
+    <input type="file" id="import-file" accept=".json,application/json" hidden>
   </fieldset>
   <fieldset>
     <legend>Clavier</legend>
@@ -226,6 +240,13 @@
         <label class="mode"><input type="radio" name="mode" value="backup"><b>Sauvegarde →</b><span>Copie gauche vers droite, sans jamais rien supprimer à droite.</span></label>
       </div>
     </fieldset>
+    <div class="job-log-line">
+      <label class="check"><input type="checkbox" name="logOn" checked> Écrire le journal de cette tâche</label>
+      <select name="logLevel" aria-label="Niveau du journal de la tâche">
+        <option value="">Normal (actions faites, erreurs, résumés)</option>
+        <option value="detail">Détaillé (+ raison de chaque action, débit de chaque transfert)</option>
+      </select>
+    </div>
 
     <details>
       <summary>Options avancées</summary>
@@ -381,6 +402,35 @@
     <button type="button" id="view-other" class="ghost"></button>
     <button type="button" id="view-open" class="ghost">Ouvrir avec son application</button>
     <button type="button" id="view-close" class="primary">Fermer</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-export">
+  <h2>Exporter</h2>
+  <div id="export-text" class="confirm-text"></div>
+  <p><b>Inclure les mots de passe SFTP dans le fichier ?</b></p>
+  <p class="muted small">S'ils sont inclus, ils y sont écrits en clair : gardez le fichier en lieu sûr. Sans eux, il faudra les saisir de nouveau après l'import.</p>
+  <div class="dlg-buttons">
+    <button type="button" id="export-cancel" class="ghost">Annuler</button>
+    <button type="button" id="export-with">Avec les mots de passe</button>
+    <button type="button" id="export-without" class="primary">Sans les mots de passe</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-import">
+  <h2>Importer une configuration</h2>
+  <div id="import-info" class="muted"></div>
+  <div class="import-head"><label class="check"><input type="checkbox" id="import-all" checked> Toutes les tâches</label></div>
+  <div id="import-list" class="import-list"></div>
+  <fieldset>
+    <legend>Tâche de même nom déjà présente</legend>
+    <label class="check"><input type="radio" name="import-dup" value="add" checked> L'ajouter sous un autre nom (« Nom (2) »)</label>
+    <label class="check"><input type="radio" name="import-dup" value="replace"> La remplacer par celle du fichier</label>
+  </fieldset>
+  <label class="check" id="import-settings-line"><input type="checkbox" id="import-settings"> Reprendre aussi les réglages des Options (langue, thème, journal…)</label>
+  <div class="dlg-buttons">
+    <button type="button" id="import-cancel" class="ghost">Annuler</button>
+    <button type="button" id="import-ok" class="primary">Importer</button>
   </div>
 </dialog>
 

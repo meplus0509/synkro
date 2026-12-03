@@ -25,6 +25,9 @@ const (
 
 // Options d'un job.
 type Options struct {
+	// Detail (facultatif) reçoit les lignes détaillées de la tâche (débit de
+	// chaque transfert) pour son propre journal ; jamais enregistré
+	Detail func(string) `json:"-"`
 	Mode    Mode     `json:"mode"`
 	Exclude []string `json:"exclude"`
 	// Include : si renseigné, seuls ces éléments (et leur contenu pour un dossier)

@@ -692,12 +692,19 @@ func (r *Runner) runSync(ctx context.Context, cancel context.CancelFunc, job Job
 		verb = "Synchronisation"
 	}
 	r.store.AppendLog(job.ID, fmt.Sprintf("── %s : %s ⇄ %s (%s)", verb, job.Left, job.Right, job.Options.Mode))
+	if job.Log == "detail" { // journal détaillé de la tâche : débit de chaque transfert
+		job.Options.Detail = func(m string) { r.store.AppendLog(job.ID, m) }
+	}
 	t0 := time.Now()
 	log.Printf("job %q : %s démarrée (%s ⇄ %s, %s)", job.Name, verb, job.Left, job.Right, job.Options.Mode)
 	defer func() {
 		st := r.Status(job.ID)
 		log.Printf("job %q : %s finie en %s → %s : %s", job.Name, verb, fmtDur(time.Since(t0)), st.State, st.Message)
 	}()
+	// résumé de l'avancement dans les journaux, de temps en temps
+	stopSum := make(chan struct{})
+	defer close(stopSum)
+	go r.periodicSummary(job, t0, stopSum)
 
 	left, err := r.open(job.ID, job.Left, "left")
 	if err != nil {
@@ -862,6 +869,18 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 			return
 		}
 	}
+	if !doSync && job.Log == "detail" {
+		// journal détaillé de la tâche : chaque action proposée et pourquoi
+		var lines []string
+		for i, a := range plan.Actions {
+			if i == 2000 {
+				lines = append(lines, fmt.Sprintf("… %d autres actions", len(plan.Actions)-i))
+				break
+			}
+			lines = append(lines, fmt.Sprintf("à faire  %-8s %s%s", a.Kind, a.Path, actionWhy(a)))
+		}
+		r.store.AppendLog(job.ID, lines...)
+	}
 	if !doSync && Debug {
 		// journal détaillé : ce que l'analyse propose (pour comprendre a posteriori)
 		for i, a := range plan.Actions {
@@ -1012,6 +1031,9 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 		line := fmt.Sprintf("%-8s %s", res.Kind, res.Path)
 		if res.Conflict {
 			line += "  [conflit]"
+		}
+		if job.Log == "detail" {
+			line += actionWhy(res.Action)
 		}
 		switch res.Err {
 		case "":
@@ -1247,4 +1269,69 @@ func (r *Runner) tick() {
 			r.StartAuto(j.ID)
 		}
 	}
+}
+
+// SummaryEvery : intervalle des résumés d'avancement écrits dans les journaux
+// pendant une analyse ou une synchronisation longue.
+var SummaryEvery = time.Minute
+
+func (r *Runner) periodicSummary(job Job, t0 time.Time, stop <-chan struct{}) {
+	t := time.NewTicker(SummaryEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		if m := progressLine(r.Status(job.ID), time.Since(t0)); m != "" {
+			r.store.AppendLog(job.ID, m)
+			log.Printf("job %q : %s", job.Name, m)
+		}
+	}
+}
+
+// progressLine : une ligne qui résume où en est le passage.
+func progressLine(st Status, el time.Duration) string {
+	el = el.Round(time.Second)
+	pause := ""
+	if st.Paused {
+		pause = " · en pause"
+	}
+	switch {
+	case st.Scan != nil:
+		return fmt.Sprintf("en cours depuis %s : lecture des dossiers, %d élément(s) lu(s) à gauche, %d à droite%s",
+			el, st.Scan.Left.Files+st.Scan.Left.Dirs, st.Scan.Right.Files+st.Scan.Right.Dirs, pause)
+	case st.Fix != nil:
+		return fmt.Sprintf("en cours depuis %s : dates corrigées %d sur %d", el, st.Fix.Done, st.Fix.Total)
+	case st.State == "syncing" && st.Progress.TotalActions > 0:
+		p := st.Progress
+		m := fmt.Sprintf("en cours depuis %s : %d action(s) sur %d faite(s)", el, p.DoneActions, p.TotalActions)
+		if p.TotalBytes > 0 {
+			m += fmt.Sprintf(" · %s sur %s (%d %%)", syncer.Human(p.DoneBytes), syncer.Human(p.TotalBytes), int(100*p.DoneBytes/p.TotalBytes))
+			if p.ElapsedMs > 1000 && p.DoneBytes > 0 {
+				rate := float64(p.DoneBytes) / (float64(p.ElapsedMs) / 1000)
+				m += fmt.Sprintf(" · %s/s", syncer.Human(int64(rate)))
+				if left := p.TotalBytes - p.DoneBytes; left > 0 && rate > 0 {
+					m += " · reste environ " + roughDur(time.Duration(float64(left)/rate)*time.Second)
+				}
+			}
+		}
+		if p.Current != "" {
+			m += " · fichier en cours : " + p.Current
+		}
+		return m + pause
+	}
+	return ""
+}
+
+// roughDur : durée arrondie pour un humain (« 12 min », « 1 h 05 »).
+func roughDur(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "moins d'une minute"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()+0.5))
+	}
+	return fmt.Sprintf("%d h %02d", int(d.Hours()), int(d.Minutes())%60)
 }

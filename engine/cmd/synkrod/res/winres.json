@@ -1,19 +1,42 @@
 {
   "RT_GROUP_ICON": { "#1": { "0409": "synkro.ico" } },
+  "RT_MANIFEST": {
+    "#1": {
+      "0409": {
+        "identity": { "name": "Synkro", "version": "0.1.2.0" },
+        "description": "Synkro - synchronisation de dossiers",
+        "minimum-os": "win10",
+        "execution-level": "as invoker",
+        "ui-access": false,
+        "auto-elevate": false,
+        "dpi-awareness": "unaware",
+        "disable-theming": false,
+        "disable-window-filtering": false,
+        "high-resolution-scrolling-aware": false,
+        "ultra-high-resolution-scrolling-aware": false,
+        "long-path-aware": true,
+        "printer-driver-isolation": false,
+        "gdi-scaling": false,
+        "segment-heap": false,
+        "use-common-controls-v6": true
+      }
+    }
+  },
   "RT_VERSION": {
     "#1": {
       "0000": {
         "fixed": { "file_version": "0.1.2.0", "product_version": "0.1.2.0" },
         "info": {
           "040c": {
-            "CompanyName": "Synkro",
-            "FileDescription": "Synkro",
-            "FileVersion": "0.1.2",
-            "InternalName": "Synkro",
-            "LegalCopyright": "Synkro — écrit avec l'aide de Claude (Anthropic)",
+            "CompanyName": "meplus0509",
+            "FileDescription": "Synkro - synchronisation de dossiers (local, USB, SFTP)",
+            "FileVersion": "0.1.2.0",
+            "InternalName": "synkrod",
+            "LegalCopyright": "© 2026 meplus0509 - logiciel libre, github.com/meplus0509/synkro",
             "OriginalFilename": "Synkro.exe",
             "ProductName": "Synkro",
-            "ProductVersion": "0.1.2"
+            "ProductVersion": "0.1.2.0",
+            "Comments": "Écrit avec l'aide de Claude (Anthropic)"
           }
         }
       }

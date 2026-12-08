@@ -50,14 +50,17 @@ Prérequis : [Go](https://go.dev/dl/) 1.24 ou plus récent. L'icône de l'exécu
 ```powershell
 cd engine
 $env:GOOS="windows"; $env:GOARCH="amd64"
-go build -trimpath -ldflags "-H windowsgui -X main.defaultCmd=window -X synkro/internal/app.Build=2026-12-03_1514" -o Synkro.exe ./cmd/synkrod
+go build -trimpath -ldflags "-H windowsgui -X main.defaultCmd=window -X synkro/internal/app.Build=2026-12-08_1156" -o Synkro.exe ./cmd/synkrod
 ```
 
 Le numéro de version est `Version` dans `engine/internal/app/api.go` : il doit correspondre à celui de l'installateur et à celui des informations de l'exécutable (`engine/cmd/synkrod/res/winres.json`, transformé en `rsrc_windows_amd64.syso` par [go-winres](https://github.com/tc-hib/go-winres) : `go-winres make --in res/winres.json --arch amd64 --out rsrc`).
 
 ## Antivirus
 
-Synkro n'est pas encore signé numériquement. Microsoft Defender peut le bloquer par erreur (détection automatique « Bearfoos » ou « Wacatac »). En cas de blocage : Sécurité Windows › Protection contre les virus et menaces › Historique de protection › Restaurer, puis une exclusion pour le dossier de Synkro.
+Synkro n'est pas encore signé numériquement. Microsoft Defender peut le bloquer par erreur (détection automatique « Bearfoos » ou « Wacatac »).
+
+> ⚠️ **Volume Shadow Copy** : les options « Copier les fichiers verrouillés » et « Instantané du dossier source » créent puis suppriment des instantanés du disque. Certains rançongiciels font la même chose, si bien qu'un antivirus peut prendre Synkro pour un logiciel malveillant (fausse alerte). Ne cochez ces options que si vous en avez besoin.
+ En cas de blocage : Sécurité Windows › Protection contre les virus et menaces › Historique de protection › Restaurer, puis une exclusion pour le dossier de Synkro.
 
 ## Créer l'installateur
 

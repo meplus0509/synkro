@@ -52,14 +52,17 @@ Requirements: [Go](https://go.dev/dl/) 1.24 or later. The executable's icon and 
 ```powershell
 cd engine
 $env:GOOS="windows"; $env:GOARCH="amd64"
-go build -trimpath -ldflags "-H windowsgui -X main.defaultCmd=window -X synkro/internal/app.Build=2026-12-03_1514" -o Synkro.exe ./cmd/synkrod
+go build -trimpath -ldflags "-H windowsgui -X main.defaultCmd=window -X synkro/internal/app.Build=2026-12-08_1156" -o Synkro.exe ./cmd/synkrod
 ```
 
 The version number is `Version` in `engine/internal/app/api.go`: it must match the installer's and the executable's version information (`engine/cmd/synkrod/res/winres.json`, turned into `rsrc_windows_amd64.syso` by [go-winres](https://github.com/tc-hib/go-winres): `go-winres make --in res/winres.json --arch amd64 --out rsrc`).
 
 ## Antivirus
 
-Synkro is not digitally signed yet. Microsoft Defender may block it by mistake (automatic "Bearfoos" or "Wacatac" detection). If that happens: Windows Security › Virus & threat protection › Protection history › Restore, then add an exclusion for the Synkro folder.
+Synkro is not digitally signed yet. Microsoft Defender may block it by mistake (automatic "Bearfoos" or "Wacatac" detection).
+
+> ⚠️ **Volume Shadow Copy**: the "Copy locked files" and "Snapshot of the source folder" options create and then delete disk snapshots. Some ransomware does the same, so an antivirus may take Synkro for malware (false positive). Only check these options if you need them.
+ If that happens: Windows Security › Virus & threat protection › Protection history › Restore, then add an exclusion for the Synkro folder.
 
 ## Building the installer
 

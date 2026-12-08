@@ -226,6 +226,7 @@
     'Clic : replier / déplier · clic droit : lancer le groupe…': 'Click: collapse / expand · right-click: run the group…', 'Ajouter au groupe :': 'Add to group:', 'Retirer du groupe :': 'Remove from group:', 'Résultat de la série': 'Series result',
   };
   const P = [
+    [/^compilé le (\d{4}-\d\d-\d\d) à (\d\d:\d\d)$/, 'built on $1 at $2'],
     [/^(\d+) action\(s\)$/, '$1 action(s)'],
     [/^✓ (\d+) OK$/, '✓ $1 OK'], [/^✗ (\d+) échec\(s\)$/, '✗ $1 failed'], [/^(\d+) annulé\(s\)$/, '$1 canceled'], [/^(\d+) restant\(s\)$/, '$1 remaining'],
     [/^Analyse terminée : (\d+) action\(s\), (\d+) inchangé\(s\)$/, 'Analysis finished: $1 action(s), $2 unchanged'],

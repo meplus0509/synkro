@@ -17,3 +17,6 @@ func openLocal(p string, reveal bool) error {
 	}
 	return exec.Command("xdg-open", p).Start()
 }
+
+// ShellOpen : seulement sous Windows.
+var ShellOpen func(string) error

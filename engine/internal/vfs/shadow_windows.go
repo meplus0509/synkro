@@ -5,12 +5,12 @@ package vfs
 import (
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 
+	ole "github.com/go-ole/go-ole"
+	"github.com/go-ole/go-ole/oleutil"
 	"golang.org/x/sys/windows"
 )
 
@@ -34,41 +34,141 @@ func splitVolume(abs string) (string, string, error) {
 
 func elevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
 
-func powershell(script string, env ...string) (string, error) {
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
-	cmd.Env = append(os.Environ(), env...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-	out, err := cmd.CombinedOutput()
-	s := strings.TrimSpace(string(out))
-	if err != nil {
-		return "", fmt.Errorf("%v %s", err, s)
+// withWMI ouvre root\cimv2 par COM (sans PowerShell) et appelle fn.
+func withWMI(fn func(svc *ole.IDispatch) error) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err == nil {
+		defer ole.CoUninitialize()
+	} else if oe, ok := err.(*ole.OleError); ok && oe.Code() == 1 { // S_FALSE : déjà initialisé
+		defer ole.CoUninitialize()
+	} else {
+		return err
 	}
-	return s, nil
+	unk, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
+	if err != nil {
+		return err
+	}
+	defer unk.Release()
+	loc, err := unk.QueryInterface(ole.IID_IDispatch)
+	if err != nil {
+		return err
+	}
+	defer loc.Release()
+	v, err := oleutil.CallMethod(loc, "ConnectServer", ".", `root\cimv2`)
+	if err != nil {
+		return err
+	}
+	svc := v.ToIDispatch()
+	defer svc.Release()
+	return fn(svc)
+}
+
+func dispCall(d *ole.IDispatch, name string, args ...interface{}) (*ole.IDispatch, error) {
+	v, err := oleutil.CallMethod(d, name, args...)
+	if err != nil {
+		return nil, fmt.Errorf("%s : %v", name, err)
+	}
+	return v.ToIDispatch(), nil
+}
+
+func dispProp(d *ole.IDispatch, name string) (*ole.VARIANT, error) {
+	v, err := oleutil.GetProperty(d, name)
+	if err != nil {
+		return nil, fmt.Errorf("%s : %v", name, err)
+	}
+	return v, nil
 }
 
 // createShadow crée un instantané du disque (ex. « C: ») et renvoie son
 // identifiant et son chemin (\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN).
-func createShadow(vol string) (string, string, error) {
+func createShadow(vol string) (id, dev string, err error) {
 	if !elevated() {
 		return "", "", errors.New("Synkro doit être lancé en tant qu'administrateur pour utiliser Volume Shadow Copy")
 	}
-	out, err := powershell(`$r=(Get-WmiObject -List Win32_ShadowCopy).Create($env:SYNKRO_VOL+'\','ClientAccessible');`+
-		`if($r.ReturnValue -ne 0){Write-Output ('ERREUR '+$r.ReturnValue);exit 1};`+
-		`$s=Get-WmiObject Win32_ShadowCopy|Where-Object{$_.ID -eq $r.ShadowID};Write-Output ($s.ID+'|'+$s.DeviceObject)`, "SYNKRO_VOL="+vol)
+	err = withWMI(func(svc *ole.IDispatch) error {
+		cls, err := dispCall(svc, "Get", "Win32_ShadowCopy")
+		if err != nil {
+			return err
+		}
+		defer cls.Release()
+		mv, err := dispProp(cls, "Methods_")
+		if err != nil {
+			return err
+		}
+		methods := mv.ToIDispatch()
+		defer methods.Release()
+		m, err := dispCall(methods, "Item", "Create")
+		if err != nil {
+			return err
+		}
+		defer m.Release()
+		iv, err := dispProp(m, "InParameters")
+		if err != nil {
+			return err
+		}
+		inDef := iv.ToIDispatch()
+		defer inDef.Release()
+		in, err := dispCall(inDef, "SpawnInstance_")
+		if err != nil {
+			return err
+		}
+		defer in.Release()
+		if _, err := oleutil.PutProperty(in, "Volume", vol+`\`); err != nil {
+			return err
+		}
+		if _, err := oleutil.PutProperty(in, "Context", "ClientAccessible"); err != nil {
+			return err
+		}
+		out, err := dispCall(cls, "ExecMethod_", "Create", in)
+		if err != nil {
+			return err
+		}
+		defer out.Release()
+		rv, err := dispProp(out, "ReturnValue")
+		if err != nil {
+			return err
+		}
+		if r := fmt.Sprint(rv.Value()); r != "0" {
+			return fmt.Errorf("code %s", r)
+		}
+		sv, err := dispProp(out, "ShadowID")
+		if err != nil {
+			return err
+		}
+		id = sv.ToString()
+		s, err := dispCall(svc, "Get", "Win32_ShadowCopy.ID='"+id+"'")
+		if err != nil {
+			return err
+		}
+		defer s.Release()
+		dv, err := dispProp(s, "DeviceObject")
+		if err != nil {
+			return err
+		}
+		dev = dv.ToString()
+		return nil
+	})
+	if err == nil && dev == "" {
+		err = errors.New("réponse inattendue")
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("création de l'instantané : %v", err)
-	}
-	line := out[strings.LastIndex(out, "\n")+1:]
-	id, dev, ok := strings.Cut(strings.TrimSpace(line), "|")
-	if !ok || dev == "" {
-		return "", "", fmt.Errorf("création de l'instantané : réponse inattendue %q", out)
 	}
 	return id, dev, nil
 }
 
+// deleteShadow supprime l'instantané créé par Synkro (et lui seul).
 func deleteShadow(id string) error {
-	_, err := powershell(`Get-WmiObject Win32_ShadowCopy|Where-Object{$_.ID -eq $env:SYNKRO_ID}|ForEach-Object{$_.Delete()}`, "SYNKRO_ID="+id)
-	return err
+	return withWMI(func(svc *ole.IDispatch) error {
+		s, err := dispCall(svc, "Get", "Win32_ShadowCopy.ID='"+id+"'")
+		if err != nil {
+			return err
+		}
+		defer s.Release()
+		_, err = oleutil.CallMethod(s, "Delete_")
+		return err
+	})
 }
 
 // Elevated : lancé en administrateur ?

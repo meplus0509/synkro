@@ -25,6 +25,7 @@ replace gopkg.in/check.v1 => github.com/go-check/check v0.0.0-20201130134442-10c
 replace golang.org/x/telemetry => github.com/golang/telemetry v0.0.0-20240521205824-bda55230c457
 
 require (
+	github.com/go-ole/go-ole v1.3.0
 	github.com/jchv/go-webview2 v0.0.0-20260205173254-56598839c808
 	github.com/pkg/sftp v1.13.7
 	golang.org/x/crypto v0.36.0

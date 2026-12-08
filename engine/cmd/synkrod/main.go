@@ -219,8 +219,11 @@ func openBrowser(url string) {
 	var c *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		// rundll32 évite que « cmd /c start » coupe l'URL au caractère « & »
-		c = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		if app.ShellOpen != nil && app.ShellOpen(url) == nil {
+			return
+		}
+		fmt.Fprintln(os.Stderr, "Ouvrez cette adresse dans votre navigateur :", url)
+		return
 	case "darwin":
 		c = exec.Command("open", url)
 	default:

@@ -1,18 +1,20 @@
 # Synkro
 
+🇫🇷 Français · [🇬🇧 English](README.en.md)
+
 Logiciel de synchronisation et de sauvegarde de dossiers pour Windows : dossiers de ce PC ou partages réseau, clé USB ou disque externe, serveur distant en SFTP.
 
 > Synkro a été écrit avec l'aide de [Claude](https://claude.ai), l'assistant IA d'Anthropic.
 
 Un seul exécutable, `Synkro.exe` : un moteur écrit en Go qui sert une interface web, affichée dans une fenêtre Windows (WebView2).
 
-- **Utilisateurs** : voir le manuel d'utilisation [`docs/Synkro-Manuel.pdf`](docs/Synkro-Manuel.pdf) (aussi en Word).
+- **Utilisateurs** : voir le manuel d'utilisation [`docs/Synkro-Manuel.pdf`](docs/Synkro-Manuel.pdf) (aussi en [Word](docs/Synkro-Manuel.docx)). En anglais : [`docs/Synkro-Manual.pdf`](docs/Synkro-Manual.pdf).
 - **Installer** : télécharger `SynkroSetup-<version>.exe` dans les [Releases](../../releases) et le lancer (mode installé ou portable).
 
 ## Contenu du dossier
 
 ```
-docs/                    manuel d'utilisation (PDF et Word)
+docs/                    manuel d'utilisation (PDF et Word, français et anglais)
 engine/                  sources Go (moteur + interface)
 installer/               script de l'installateur (NSIS)
 ```
@@ -29,7 +31,7 @@ installer/               script de l'installateur (NSIS)
 - **SFTP** par mot de passe ou clé privée, clé d'hôte mémorisée au premier contact, transferts en flux (128 requêtes en parallèle par fichier).
 - Pause, reprise et **changement de vitesse pendant le transfert** ; réessai automatique après coupure.
 - Filtres d'inclusion et d'exclusion ; exclusion des fichiers cachés, système, temporaires, dossiers vides.
-- **Fichiers verrouillés** (Outlook…) lus dans un instantané Volume Shadow Copy (Synkro lancé en administrateur).
+- **Fichiers verrouillés** (Outlook…) lus dans un instantané Volume Shadow Copy (Synkro lancé en administrateur). Sans les droits, une fenêtre propose Recommencer, Ignorer ou Annuler, puis de relancer Synkro en administrateur : la tâche et les suivantes reprennent, et Synkro propose ensuite de revenir en mode normal.
 - Lancement automatique : sur changement de fichier, à la connexion d'une clé ou d'un serveur, au démarrage, périodiquement, à la fermeture de session ; **planifications** à date et heure ; **groupes** de tâches lancées à la suite.
 - Interface en français et en anglais, thème clair ou sombre, icône près de l'horloge.
 - Liste des tâches chiffrée au repos (`data.db`, AES-256-GCM ; clé dans `settings.json`).
@@ -37,6 +39,9 @@ installer/               script de l'installateur (NSIS)
 - **Rotation des journaux** : nouveau fichier au-delà d'une taille ou tous les N jours, anciens fichiers limités en nombre (Options).
 - **Export / import de la configuration** (une tâche, un groupe ou tout), mots de passe SFTP inclus seulement si on le demande.
 - **Lancement à l'ouverture de session Windows** (Options), fenêtre réduite.
+- Options en onglets (Général, Fenêtre, Fichiers verrouillés, Journal, Configuration, Clavier, À propos).
+- **Mises à jour** : Synkro cherche une nouvelle version sur GitHub (chaque semaine, chaque mois ou jamais), puis la télécharge et l'installe si on le demande. La version portable ouvre la page de téléchargement.
+- « Tout annuler » une série de tâches avec confirmation ; chaque fenêtre qui s'ouvre fait passer Synkro au premier plan.
 
 ## Compiler
 
@@ -45,10 +50,14 @@ Prérequis : [Go](https://go.dev/dl/) 1.24 ou plus récent. L'icône de l'exécu
 ```powershell
 cd engine
 $env:GOOS="windows"; $env:GOARCH="amd64"
-go build -ldflags "-H windowsgui -X main.defaultCmd=window -X synkro/internal/app.Build=2026-11-25" -o Synkro.exe ./cmd/synkrod
+go build -trimpath -ldflags "-H windowsgui -X main.defaultCmd=window -X synkro/internal/app.Build=2026-12-03_1514" -o Synkro.exe ./cmd/synkrod
 ```
 
 Le numéro de version est `Version` dans `engine/internal/app/api.go` : il doit correspondre à celui de l'installateur et à celui des informations de l'exécutable (`engine/cmd/synkrod/res/winres.json`, transformé en `rsrc_windows_amd64.syso` par [go-winres](https://github.com/tc-hib/go-winres) : `go-winres make --in res/winres.json --arch amd64 --out rsrc`).
+
+## Antivirus
+
+Synkro n'est pas encore signé numériquement. Microsoft Defender peut le bloquer par erreur (détection automatique « Bearfoos » ou « Wacatac »). En cas de blocage : Sécurité Windows › Protection contre les virus et menaces › Historique de protection › Restaurer, puis une exclusion pour le dossier de Synkro.
 
 ## Créer l'installateur
 

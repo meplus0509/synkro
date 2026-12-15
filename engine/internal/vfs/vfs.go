@@ -5,6 +5,8 @@ package vfs
 import (
 	"errors"
 	"io"
+	"runtime"
+	"strings"
 	"time"
 )
 
@@ -65,4 +67,26 @@ func Base(p string) string {
 // connexion après une coupure (SFTP).
 type Reconnecter interface {
 	Reconnect() error
+}
+
+// UnsafeRel : vrai si le chemin relatif p (séparé par « / ») pourrait désigner un
+// fichier hors du dossier synchronisé : élément « .. », chemin absolu, octet nul,
+// et sous Windows barre inverse ou deux-points (lecteur, flux de données NTFS).
+// "" (la racine) est accepté.
+func UnsafeRel(p string) bool {
+	if p == "" {
+		return false
+	}
+	if strings.ContainsRune(p, 0) || strings.HasPrefix(p, "/") {
+		return true
+	}
+	if runtime.GOOS == "windows" && strings.ContainsAny(p, `\\:`) {
+		return true
+	}
+	for _, el := range strings.Split(p, "/") {
+		if el == ".." {
+			return true
+		}
+	}
+	return false
 }

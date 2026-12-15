@@ -42,6 +42,12 @@ installer/               script de l'installateur (NSIS)
 - Options en onglets (Général, Fenêtre, Fichiers verrouillés, Journal, Configuration, Clavier, À propos).
 - **Mises à jour** : Synkro cherche une nouvelle version sur GitHub (chaque semaine, chaque mois ou jamais), puis la télécharge et l'installe si on le demande. La version portable ouvre la page de téléchargement.
 - « Tout annuler » une série de tâches avec confirmation ; chaque fenêtre qui s'ouvre fait passer Synkro au premier plan.
+- **Restauration** d'une sauvegarde (droite → gauche) en deux temps : analyse avec les éléments à écarter, puis restauration ; rien n'est supprimé à gauche. Proposée d'elle-même quand la source d'un miroir est vide ou que le dossier de gauche a disparu ; pastilles dédiées (vert foncé OK, violet annulée, framboise erreur).
+- **Comparaison par empreinte** (SHA-256) des fichiers de même taille et même date, en option.
+- Création du dossier de droite s'il n'existe pas ; « Nouveau dossier » et renommage (F2) dans la fenêtre Parcourir.
+- Pas de mise en veille pendant une analyse ou une synchronisation.
+- Bouton **Effacer** (vide l'écran) et navigation au clavier dans la liste des fichiers (↑ ↓ ← →).
+- Installateur bilingue (français / anglais).
 
 ## Compiler
 
@@ -68,10 +74,10 @@ Prérequis : [NSIS](https://nsis.sourceforge.io/) 3. Copier `Synkro.exe` dans `i
 
 ```powershell
 cd installer
-makensis -DVERSION=0.1.2 -DEXE=Synkro.exe synkro.nsi
+makensis -DVERSION=0.1.3 -DEXE=Synkro.exe synkro.nsi
 ```
 
-Résultat : `SynkroSetup-0.1.2.exe`. L'installateur propose le mode installé (`C:\Program Files\Synkro`, avec autorisation administrateur) ou portable (`Bureau\Synkro`), détecte une installation existante pour la mettre à jour, et s'inscrit dans Paramètres › Applications pour la désinstallation.
+Résultat : `SynkroSetup-0.1.3.exe`. L'installateur propose le mode installé (`C:\Program Files\Synkro`, avec autorisation administrateur) ou portable (`Bureau\Synkro`), détecte une installation existante pour la mettre à jour, et s'inscrit dans Paramètres › Applications pour la désinstallation.
 
 ## Tests
 

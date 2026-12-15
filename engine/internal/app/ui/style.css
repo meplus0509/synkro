@@ -707,3 +707,13 @@ button.gv-card.on { border-color: var(--accent); background: var(--accent-soft);
 /* relance en administrateur : bouton bleu, distinct des autres actions */
 button.admin, button.primary.admin { background: #2563eb; border-color: #2563eb; color: #fff; }
 button.admin:hover, button.primary.admin:hover { background: #1d4ed8; border-color: #1d4ed8; }
+
+/* restauration (droite → gauche) : vert foncé = OK, violet = annulée, framboise = erreur ; cerclées de violet */
+#job-list .dot.rok, #dlg-summary .dot.rok, .dot.head-dot.rok, .dot.rok { background: #1e7a45; box-shadow: 0 0 0 2px rgba(142, 111, 232, .35); }
+#job-list .dot.rerr, #dlg-summary .dot.rerr, .dot.head-dot.rerr, .dot.rerr { background: #d63384; box-shadow: 0 0 0 2px rgba(142, 111, 232, .45); }
+#job-list .dot.rcancel, #dlg-summary .dot.rcancel, .dot.head-dot.rcancel, .dot.rcancel { background: #8e6fe8; box-shadow: 0 0 0 2px rgba(142, 111, 232, .45); }
+#dlg-summary tr.sum-rok td:nth-child(2) { color: #1e7a45; font-weight: 600; }
+#dlg-summary tr.sum-rerr td:nth-child(2) { color: #d63384; font-weight: 600; }
+#dlg-summary tr.sum-rcancel td:nth-child(2) { color: #7253d6; font-weight: 600; }
+#actions-body tr.kbcur td { box-shadow: inset 0 2px 0 #4fa3c5, inset 0 -2px 0 #4fa3c5; }
+#actions-body tr.kbcur td:first-child { box-shadow: inset 3px 2px 0 #4fa3c5, inset 0 -2px 0 #4fa3c5; }

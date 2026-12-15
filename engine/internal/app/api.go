@@ -4,8 +4,9 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
-	"io"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -163,11 +164,35 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
+	mux.HandleFunc("POST /api/jobs/{id}/clear", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.Runner.Clear(r.PathValue("id")); err != nil {
+			writeErr(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
 		s.Runner.Cancel(r.PathValue("id"))
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 	// Corriger seulement les dates des fichiers identiques à 1 ou 2 s près
+	// Restauration : {"analyze": true} → analyse seule (liste à cocher) ;
+	// sinon restauration, avec les éléments écartés ({"overrides": {"chemin": "none"}})
+	mux.HandleFunc("POST /api/jobs/{id}/restore", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Analyze   bool              `json:"analyze"`
+			Overrides map[string]string `json:"overrides"`
+			Order     []string          `json:"order"`
+		}
+		if r.ContentLength != 0 {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		if err := s.Runner.StartRestore(r.PathValue("id"), body.Analyze, body.Overrides, body.Order); err != nil {
+			writeErr(w, 409, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /api/jobs/{id}/fix-dates", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.Runner.StartFixDates(r.PathValue("id")); err != nil {
 			writeErr(w, 409, err.Error())
@@ -446,6 +471,139 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"ok": true, "message": msg})
 	})
 	// Navigation dans les dossiers locaux (utile hors Electron, en mode navigateur).
+	// Nouveau dossier dans la fenêtre « Choisir un dossier » (disque local ou clé)
+	mux.HandleFunc("POST /api/mkdir", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Path, Name string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Path == "" {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		if err := validDirName(body.Name); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		p := filepath.Join(filepath.Clean(body.Path), strings.TrimSpace(body.Name))
+		if err := os.Mkdir(p, 0o755); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		log.Printf("dossier créé : %s", p)
+		writeJSON(w, 200, map[string]string{"path": p})
+	})
+	// Renommer un dossier (fenêtre « Choisir un dossier » : F2 ou clic droit)
+	mux.HandleFunc("POST /api/rename", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Path, Name string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Path == "" {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		if err := validDirName(body.Name); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		old := filepath.Clean(body.Path)
+		if filepath.Dir(old) == old {
+			writeErr(w, 400, "on ne peut pas renommer un lecteur")
+			return
+		}
+		np := filepath.Join(filepath.Dir(old), strings.TrimSpace(body.Name))
+		if _, err := os.Lstat(np); err == nil && !strings.EqualFold(np, old) {
+			writeErr(w, 400, np+" existe déjà")
+			return
+		}
+		if err := os.Rename(old, np); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		log.Printf("dossier renommé : %s → %s", old, np)
+		writeJSON(w, 200, map[string]string{"path": np})
+	})
+	mux.HandleFunc("POST /api/rename-sftp", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			JobID    string   `json:"jobId"`
+			Side     string   `json:"side"`
+			Endpoint Endpoint `json:"endpoint"`
+			Path     string   `json:"path"`
+			Name     string   `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Endpoint.SFTP == nil || body.Path == "" {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		if err := validDirName(body.Name); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		ep := s.withSecrets(body.JobID, body.Side, body.Endpoint)
+		if ep.SFTP.Port == 0 {
+			ep.SFTP.Port = 22
+		}
+		np, err := vfs.RenameSFTP(*ep.SFTP, body.Path, strings.TrimSpace(body.Name))
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]string{"path": np})
+	})
+	// Créer le dossier d'un côté (test de connexion, ou dossier de départ de
+	// « Choisir un dossier » introuvable) : dossiers parents compris ; le lecteur,
+	// la clé ou le serveur doit être présent.
+	mux.HandleFunc("POST /api/create-endpoint", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			JobID    string   `json:"jobId"`
+			Side     string   `json:"side"`
+			Endpoint Endpoint `json:"endpoint"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		ep := s.withSecrets(body.JobID, body.Side, body.Endpoint)
+		if ep.SFTP != nil && ep.SFTP.Port == 0 {
+			ep.SFTP.Port = 22
+		}
+		made, err := createRight(ep)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if made != "" {
+			log.Printf("dossier créé : %s", made)
+		}
+		writeJSON(w, 200, map[string]string{"path": made})
+	})
+	// Nouveau dossier sur un serveur SFTP
+	mux.HandleFunc("POST /api/mkdir-sftp", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			JobID    string   `json:"jobId"`
+			Side     string   `json:"side"`
+			Endpoint Endpoint `json:"endpoint"`
+			Path     string   `json:"path"`
+			Name     string   `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Endpoint.SFTP == nil {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		if err := validDirName(body.Name); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		ep := s.withSecrets(body.JobID, body.Side, body.Endpoint)
+		if ep.SFTP.Port == 0 {
+			ep.SFTP.Port = 22
+		}
+		p := strings.TrimSuffix(body.Path, "/") + "/" + strings.TrimSpace(body.Name)
+		full, made, err := vfs.MkdirSFTP(*ep.SFTP, p)
+		if err == nil && !made {
+			err = errors.New("ce dossier existe déjà")
+		}
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]string{"path": full})
+	})
 	mux.HandleFunc("GET /api/browse", func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Query().Get("path")
 		if p == "" {
@@ -845,7 +1003,7 @@ func (s *Server) withSecrets(jobID, side string, ep Endpoint) Endpoint {
 
 // Version de l'application.
 // Version : numéro affiché (peut être fixé à la compilation, -X synkro/internal/app.Version=…).
-var Version = "0.1.2"
+var Version = "0.1.3"
 
 // Build : date de compilation (fixée à la compilation, -X synkro/internal/app.Build=…).
 var Build = "dev"

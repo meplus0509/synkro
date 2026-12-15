@@ -66,7 +66,9 @@
         </div>
         <div class="actions">
           <button id="btn-analyze">Analyser</button>
+          <button id="btn-clear" class="ghost" title="Effacer de l'écran le résultat de l'analyse ou de la synchronisation (rien n'est modifié sur les disques)">Effacer</button>
           <button id="btn-sync" class="primary">Synchroniser</button>
+          <button id="btn-restore" hidden title="Recopier à gauche les fichiers de la sauvegarde (droite) absents ou différents ; rien n'est supprimé à gauche">♻ Restaurer…</button>
           <button id="btn-pause" hidden>⏸ Pause</button>
           <select id="sel-speed" hidden title="Vitesse de transfert : changée tout de suite, sans interrompre la copie (et gardée pour la tâche)">
             <option value="0">Vitesse : illimitée</option>
@@ -310,6 +312,10 @@
         <label class="check"><input type="checkbox" name="fixDates"> Corriger la date des fichiers identiques à 1 ou 2 s près
           <small>(miroir et sauvegarde : la date de gauche est recopiée à droite, sans recopier le fichier)</small></label>
       </fieldset>
+      <label class="check"><input type="checkbox" name="compareHash"> Comparer aussi le contenu des fichiers (empreinte)
+        <small>(repère un fichier modifié dont la date n'a pas changé ; plus lent : les fichiers de même taille et de même date sont relus des deux côtés)</small></label>
+      <label class="check"><input type="checkbox" name="createRight"> Créer le dossier de droite s'il n'existe pas
+        <small>(le disque, la clé ou le serveur doit être présent)</small></label>
       <label class="check"><input type="checkbox" name="useTrash" checked> Garder les fichiers supprimés ou écrasés dans <code>.synkro-trash</code></label>
       <label class="check"><input type="checkbox" name="allowEmptySide"> Désactiver le garde-fou « côté vide » (déconseillé)</label>
       <fieldset class="auto-opts">
@@ -376,6 +382,9 @@
     <tr><td><kbd>F2</kbd></td><td>Modifier la tâche</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>↓</kbd></td><td>Tâche précédente / suivante</td></tr>
     <tr><th colspan="2">Liste des fichiers</th></tr>
+    <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>Ligne précédente / suivante (après un clic sur une ligne)</td></tr>
+    <tr><td><kbd>→</kbd></td><td>Déplier le dossier (s'il est déplié : entrer dedans)</td></tr>
+    <tr><td><kbd>←</kbd></td><td>Replier le dossier ; déjà replié : dossier parent ; sur un fichier : son dossier, replié</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd></td><td>Filtrer par chemin</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>+</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd></td><td>Tout déplier / tout replier</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>U</kbd></td><td>Afficher / masquer les inchangés</td></tr>
@@ -557,9 +566,11 @@
   <div class="browse-path"><button type="button" id="browse-up" class="ghost">↑</button><input id="browse-path"></div>
   <ul id="browse-list"></ul>
   <div class="dlg-buttons">
+    <button type="button" id="browse-mkdir" class="ghost" style="margin-right:auto">📁 Nouveau dossier</button>
     <button type="button" id="browse-cancel" class="ghost">Annuler</button>
     <button type="button" id="browse-ok" class="primary">Choisir ce dossier</button>
   </div>
+  <div id="browse-menu" class="ctx-menu" hidden role="menu"></div>
 </dialog>
 
 <template id="tpl-ep">

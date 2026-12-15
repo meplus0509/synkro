@@ -5,6 +5,7 @@ package syncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -14,6 +15,10 @@ import (
 	"synkro/internal/vfs"
 )
 
+// ErrEmptySource : garde-fou du miroir, la source (gauche) est vide alors que la
+// droite ne l'est pas (l'interface propose alors de restaurer la sauvegarde).
+var ErrEmptySource = errors.New("la source est vide")
+
 // Mode de synchronisation.
 type Mode string
 
@@ -21,6 +26,9 @@ const (
 	TwoWay Mode = "two-way" // bidirectionnelle : les modifications vont dans les deux sens
 	Mirror Mode = "mirror"  // gauche → droite, la droite devient une copie exacte (suppressions comprises)
 	Backup Mode = "backup"  // gauche → droite, sans jamais supprimer à droite
+	// Restore : restauration d'une sauvegarde (droite → gauche, sans jamais rien
+	// supprimer à gauche). Jamais enregistré : choisi pour un passage seulement.
+	Restore Mode = "restore"
 )
 
 // Options d'un job.
@@ -41,8 +49,8 @@ type Options struct {
 	// la réponse dit s'il faut recommencer, ignorer ce fichier ou tout annuler.
 	// attempt : 1 au premier échec, 2 après un « recommencer » qui a encore échoué…
 	OnLocked func(path string, err error, attempt int) LockChoice `json:"-"`
-	Mode    Mode     `json:"mode"`
-	Exclude []string `json:"exclude"`
+	Mode     Mode                                                 `json:"mode"`
+	Exclude  []string                                             `json:"exclude"`
 	// Include : si renseigné, seuls ces éléments (et leur contenu pour un dossier)
 	// sont synchronisés ; mêmes règles d'écriture que Exclude.
 	Include []string `json:"include,omitempty"`
@@ -97,6 +105,11 @@ type Options struct {
 	OnFixDates func(done, total int) `json:"-"`
 	// CoarseDates : le disque de droite n'enregistre les dates qu'à 2 s près
 	CoarseDates bool `json:"-"`
+	// CompareHash : les fichiers de même taille et de même date sont aussi
+	// comparés par leur contenu (empreinte SHA-256) ; plus lent, tout est relu.
+	CompareHash bool `json:"compareHash,omitempty"`
+	// OnHash : avancement de la comparaison des empreintes (fichiers, octets lus)
+	OnHash func(done, total int, bytes int64) `json:"-"`
 }
 
 // DefaultRetrySeconds est la durée de reconnexion quand RetrySeconds vaut 0.
@@ -159,6 +172,9 @@ type FileState struct {
 	IsDir bool  `json:"d,omitempty"`
 	Size  int64 `json:"s"`
 	MTime int64 `json:"m"` // secondes Unix
+	// H : empreinte du contenu (option CompareHash), sert à savoir quel côté a
+	// changé quand la date et la taille sont restées les mêmes
+	H string `json:"h,omitempty"`
 }
 
 // State est l'état complet d'un job (chemin → état).
@@ -185,6 +201,10 @@ type Plan struct {
 	DatesImprecise int `json:"-"`
 	// CoarseFound : la correction a montré que la droite arrondit les dates à 2 s
 	CoarseFound bool `json:"-"`
+	// hashes : empreintes calculées pendant l'analyse (chemin → gauche, droite)
+	hashes map[string][2]string
+	// HashFailed : fichiers dont l'empreinte n'a pas pu être calculée
+	HashFailed []string `json:"-"`
 }
 
 // Tolérance sur les dates : FAT/exFAT (clés USB) arrondit à 2 s, SFTP à la seconde.
@@ -521,8 +541,11 @@ func BuildPlan(left, right map[string]vfs.Entry, prev State, opt Options) (*Plan
 			return nil, fmt.Errorf("garde-fou : le côté droit est vide alors que %d éléments étaient synchronisés (disque débranché ?). Synchronisation annulée", len(prev))
 		}
 	}
+	if opt.Mode == Restore && len(right) == 0 {
+		return nil, fmt.Errorf("la sauvegarde (côté droit) est vide : rien à restaurer")
+	}
 	if !opt.AllowEmptySide && opt.Mode == Mirror && len(left) == 0 && len(right) > 0 {
-		return nil, fmt.Errorf("garde-fou : la source est vide, le miroir effacerait %d éléments à droite. Synchronisation annulée", len(right))
+		return nil, fmt.Errorf("garde-fou : %w, le miroir effacerait %d éléments à droite. Synchronisation annulée", ErrEmptySource, len(right))
 	}
 
 	paths := map[string]struct{}{}
@@ -596,6 +619,24 @@ func BuildPlan(left, right map[string]vfs.Entry, prev State, opt Options) (*Plan
 					add(Action{Kind: DelR, Path: p, IsDir: r.IsDir, Reason: "absent de la source"})
 				}
 			}
+
+		case Restore:
+			switch {
+			case inL && inR:
+				if r.IsDir || sameEntry(l, r) {
+					plan.Unchanged++
+					plan.Same = append(plan.Same, sameAction(p, l))
+				} else {
+					add(Action{Kind: CopyRL, Path: p, Size: r.Size, Reason: "différent de la sauvegarde"})
+				}
+			case inR:
+				if r.IsDir {
+					add(Action{Kind: MkdirL, Path: p, IsDir: true, Reason: "dossier absent à gauche"})
+				} else {
+					add(Action{Kind: CopyRL, Path: p, Size: r.Size, Reason: "absent à gauche"})
+				}
+			}
+			// présent seulement à gauche : laissé tel quel (rien n'est supprimé)
 
 		case TwoWay:
 			chL := inL && (!inS || changedSince(l, s))

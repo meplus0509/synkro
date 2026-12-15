@@ -44,6 +44,12 @@ installer/               installer script (NSIS)
 - Options in tabs (General, Window, Locked files, Log, Configuration, Keyboard, About).
 - **Updates**: Synkro looks for a new version on GitHub (every week, every month or never), then downloads and installs it on request. The portable version opens the download page.
 - "Cancel everything" for a series of tasks, with confirmation; every window that opens brings Synkro to the front.
+- **Restore** a backup (right → left) in two steps: analysis with items to leave out, then restore; nothing is deleted on the left. Offered automatically when the source of a mirror is empty or the left folder has disappeared; dedicated dots (dark green OK, purple canceled, raspberry error).
+- Optional **hash comparison** (SHA-256) of files with the same size and date.
+- Right folder created if missing; "New folder" and rename (F2) in the Browse window.
+- No sleep during an analysis or a sync.
+- **Clear** button (empties the screen) and keyboard navigation in the file list (↑ ↓ ← →).
+- Bilingual installer (French / English).
 
 ## Building
 
@@ -70,10 +76,10 @@ Requirements: [NSIS](https://nsis.sourceforge.io/) 3. Copy `Synkro.exe` into `in
 
 ```powershell
 cd installer
-makensis -DVERSION=0.1.2 -DEXE=Synkro.exe synkro.nsi
+makensis -DVERSION=0.1.3 -DEXE=Synkro.exe synkro.nsi
 ```
 
-Result: `SynkroSetup-0.1.2.exe`. The installer offers installed mode (`C:\Program Files\Synkro`, with administrator permission) or portable mode (`Desktop\Synkro`), detects an existing installation to update it, and registers itself in Settings › Apps for uninstalling.
+Result: `SynkroSetup-0.1.3.exe`. The installer offers installed mode (`C:\Program Files\Synkro`, with administrator permission) or portable mode (`Desktop\Synkro`), detects an existing installation to update it, and registers itself in Settings › Apps for uninstalling.
 
 ## Tests
 

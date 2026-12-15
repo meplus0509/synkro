@@ -52,7 +52,12 @@ type executor struct {
 	started  time.Time // début de l'exécution
 	bigSem   chan struct{}
 	workers  int
+	// localBoth : les deux côtés sont des dossiers locaux (disques, clés)
+	localBoth bool
 }
+
+// bigBufPool : tampons de copie de 1 Mo entre dossiers locaux.
+var bigBufPool = sync.Pool{New: func() any { b := make([]byte, 1<<20); return &b }}
 
 // transferWorkers est le nombre de fichiers transférés en même temps. Sur SFTP,
 // chaque fichier coûte plusieurs allers-retours réseau : les paralléliser
@@ -302,7 +307,16 @@ func (x *executor) copy(src, dst vfs.FS, p string, srcEntry vfs.Entry, dstExists
 	// d'un aller-retour réseau par tranche de 32 Ko, tout en gardant une progression
 	// fine et une annulation rapide sur une connexion lente.
 	// (Les enveloppes masquent ReadFrom/WriteTo pour que ce tampon soit bien utilisé.)
-	buf := make([]byte, 256<<10)
+	// Entre deux dossiers locaux : tampon de 1 Mo (moins d'appels système, lectures
+	// et écritures plus longues sur disque dur), recyclé d'un fichier à l'autre.
+	var buf []byte
+	if x.localBoth {
+		bp := bigBufPool.Get().(*[]byte)
+		defer bigBufPool.Put(bp)
+		buf = *bp
+	} else {
+		buf = make([]byte, 256<<10)
+	}
 	// Surveillance : si plus rien n'avance pendant StallTimeout, on ferme les
 	// fichiers pour débloquer la copie ; ce fichier passe en échec, les autres continuent.
 	var last atomic.Int64
@@ -427,8 +441,14 @@ func Execute(ctx context.Context, plan *Plan, left, right vfs.FS, prev State, op
 	// (analyse à la création) : plus de copies simultanées accélèrent nettement.
 	_, lLocal := left.(*vfs.Local)
 	_, rLocal := right.(*vfs.Local)
-	if lLocal && rLocal && x.workers < localWorkers {
-		x.workers = localWorkers
+	if lLocal && rLocal {
+		x.localBoth = true
+		if x.workers < localWorkers {
+			x.workers = localWorkers
+		}
+		// disques durs : un seul gros fichier à la fois évite que la tête de lecture
+		// fasse des allers-retours entre deux fichiers (débit séquentiel conservé)
+		x.bigSem = make(chan struct{}, 1)
 	}
 	if opt.Parallel > 0 { // réglage du job
 		x.workers = opt.Parallel
@@ -752,6 +772,11 @@ func newState(plan *Plan, prev State, results []Result) State {
 	for p, l := range plan.Left {
 		if r, ok := plan.Right[p]; ok && sameEntry(l, r) {
 			ns[p] = toState(l)
+			if h, ok := plan.hashes[p]; ok && h[0] == h[1] {
+				st := ns[p]
+				st.H = h[0]
+				ns[p] = st
+			}
 		}
 	}
 	for _, r := range results {
@@ -767,8 +792,18 @@ func newState(plan *Plan, prev State, results []Result) State {
 		switch r.Kind {
 		case CopyLR:
 			ns[p] = toState(plan.Left[p])
+			if h, ok := plan.hashes[p]; ok {
+				st := ns[p]
+				st.H = h[0]
+				ns[p] = st
+			}
 		case CopyRL:
 			ns[p] = toState(plan.Right[p])
+			if h, ok := plan.hashes[p]; ok {
+				st := ns[p]
+				st.H = h[1]
+				ns[p] = st
+			}
 		case MkdirL, MkdirR:
 			ns[p] = FileState{IsDir: true}
 		case DelL, DelR:
@@ -822,7 +857,7 @@ func foldName(s string) string { return accentFold.Replace(strings.ToLower(s)) }
 // fixDates recopie la date des fichiers identiques dont la date diffère d'une ou
 // deux secondes (tâches à sens unique, sauf KeepDates) : seule la date change.
 func (x *executor) fixDates(plan *Plan) {
-	if x.opt.KeepDates || x.opt.Mode == TwoWay || x.ctx.Err() != nil {
+	if x.opt.KeepDates || x.opt.Mode == TwoWay || x.opt.Mode == Restore || x.ctx.Err() != nil {
 		return
 	}
 	FixDates(x.ctx, plan, x.r, x.workers, x.opt.CoarseDates, x.opt.OnFixDates)
@@ -832,7 +867,7 @@ func (x *executor) fixDates(plan *Plan) {
 // (tâches à sens unique : la gauche est la source).
 // coarse : la droite arrondit à 2 s, les écarts jusqu'à 2 s sont normaux.
 func DatesToFix(plan *Plan, mode Mode, coarse bool) []string {
-	if mode == TwoWay {
+	if mode == TwoWay || mode == Restore {
 		return nil
 	}
 	var todo []string

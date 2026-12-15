@@ -110,6 +110,9 @@ type Job struct {
 	// Log : journal de la tâche — "" (normal, par défaut), "detail" (détaillé :
 	// raison de chaque action, débit de chaque transfert) ou "off" (aucun journal)
 	Log string `json:"log,omitempty"`
+	// CreateRight : créer le dossier de droite s'il n'existe pas (le disque, la
+	// clé ou le serveur doit être là)
+	CreateRight bool `json:"createRight,omitempty"`
 }
 
 // Store gère le dossier de données : data.db (jobs, chiffré), settings.json
@@ -249,6 +252,10 @@ func OpenStore(dir string) (*Store, error) {
 	// états des jobs encore en clair (anciennes versions) : chiffrés maintenant,
 	// avant toute synchro (sinon une conversion tardive écraserait un état neuf)
 	s.encryptOldStates()
+	// tout premier lancement après une installation en anglais : interface en anglais
+	if s.FirstRun && installLang() == "en" {
+		s.SetSettings(map[string]string{"lang": "en"})
+	}
 	return s, nil
 }
 
@@ -1046,4 +1053,18 @@ func (s *Store) Setting(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// installLang : langue choisie dans l'installateur (fichier synkro-lang.txt
+// posé à côté de Synkro.exe), "" si aucun.
+func installLang() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "synkro-lang.txt"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }

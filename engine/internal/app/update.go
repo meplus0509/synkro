@@ -155,6 +155,10 @@ func downloadUpdate(ctx context.Context, u *UpdateInfo) (string, error) {
 	if u.AssetURL == "" {
 		return "", errors.New("pas d'installateur (SynkroSetup-….exe) dans cette version")
 	}
+	// l'installateur ne peut venir que des versions publiées du dépôt de Synkro
+	if !strings.HasPrefix(u.AssetURL, "https://github.com/"+UpdateRepo+"/releases/download/") {
+		return "", fmt.Errorf("adresse de téléchargement inattendue : %s", u.AssetURL)
+	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", u.AssetURL, nil)
 	req.Header.Set("User-Agent", "Synkro/"+Version)
 	cl := &http.Client{Timeout: 10 * time.Minute}

@@ -26,12 +26,45 @@ type Status struct {
 	Progress  syncer.Progress `json:"progress"`
 	StartedAt time.Time       `json:"startedAt"`
 	Summary   *Summary        `json:"summary,omitempty"`
-	Paused    bool            `json:"paused,omitempty"` // synchro en pause
+	Paused    bool            `json:"paused,omitempty"`    // synchro en pause
 	SpeedKBps *int            `json:"speedKBps,omitempty"` // limite de vitesse de la synchro en cours (0 = illimitée)
-	Scan      *ScanProgress   `json:"scan,omitempty"`   // lecture des deux côtés en cours
-	Fix       *FixProgress    `json:"fix,omitempty"`    // correction des dates en cours
-	Locked    *LockedPrompt   `json:"locked,omitempty"` // fichier verrouillé : en attente du choix
+	Scan      *ScanProgress   `json:"scan,omitempty"`      // lecture des deux côtés en cours
+	Fix       *FixProgress    `json:"fix,omitempty"`       // correction des dates en cours
+	Locked    *LockedPrompt   `json:"locked,omitempty"`    // fichier verrouillé : en attente du choix
+	// Restore : "preview" = la liste affichée est l'analyse d'une restauration
+	// (on choisit ce qu'on restaure) ; "run" = restauration en cours ou finie
+	Restore string `json:"restore,omitempty"`
+	// EmptySource : miroir arrêté car la source (gauche) est vide ; l'interface
+	// propose de restaurer la sauvegarde
+	EmptySource bool `json:"emptySource,omitempty"`
+	// LeftMissing : le dossier de gauche n'existe plus (lecteur présent) alors que la
+	// sauvegarde (droite) est là ; l'interface propose aussi de restaurer
+	LeftMissing bool `json:"leftMissing,omitempty"`
 }
+
+// diskStepTimeout : durée maximale d'une vérification ou création de dossier
+// avant de déclarer le lecteur muet (variable pour les tests).
+var diskStepTimeout = 60 * time.Second
+
+// diskStep exécute fn (accès disque bref) sans bloquer le passage indéfiniment :
+// « Annuler » ou un lecteur qui ne répond pas rendent la main (fn finit plus tard).
+func diskStep(ctx context.Context, fn func()) error {
+	done := make(chan struct{})
+	go func() { defer close(done); fn() }()
+	t := time.NewTimer(diskStepTimeout)
+	defer t.Stop()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return fmt.Errorf("le lecteur ne répond pas (aucune réponse en %s)", diskStepTimeout)
+	}
+}
+
+// errLeftMissing : dossier de gauche disparu (miroir ou sauvegarde), droite présente.
+var errLeftMissing = errors.New("dossier de gauche introuvable")
 
 // LockedPrompt : un fichier est verrouillé par un autre programme (Outlook…) ;
 // l'interface demande s'il faut recommencer, l'ignorer ou tout annuler.
@@ -126,6 +159,8 @@ type Runner struct {
 	queueOrder []string
 	// datesOnly : prochain passage = correction des dates seulement (job → oui)
 	datesOnly map[string]bool
+	// restore : prochain passage = restauration de la sauvegarde (job → oui)
+	restore map[string]bool
 }
 
 // RemoteInfo renvoie les informations des serveurs SFTP du job (côté → infos).
@@ -162,6 +197,8 @@ type analyzedPlan struct {
 	plan *syncer.Plan
 	at   time.Time
 	sig  string // empreinte du job (côtés + options) au moment de l'analyse
+	// restore : analyse d'une restauration (ne sert qu'à une restauration)
+	restore bool
 }
 
 // analysisMaxAge : au-delà, la synchro relit les deux côtés.
@@ -173,11 +210,11 @@ func jobSig(j Job) string {
 }
 
 // reusable renvoie l'analyse encore valable pour ce job (nil sinon).
-func (r *Runner) reusable(j Job) *syncer.Plan {
+func (r *Runner) reusable(j Job, restore bool) *syncer.Plan {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a, ok := r.analyzed[j.ID]
-	if !ok || time.Since(a.at) > analysisMaxAge || a.sig != jobSig(j) {
+	if !ok || time.Since(a.at) > analysisMaxAge || a.sig != jobSig(j) || a.restore != restore {
 		return nil
 	}
 	return a.plan
@@ -263,6 +300,19 @@ func (r *Runner) Busy(id string) bool {
 		return true
 	}
 	return false
+}
+
+// Clear efface le résultat affiché d'une tâche (liste des actions, message,
+// analyse mémorisée) ; refusé pendant un passage. Le dernier résultat enregistré
+// (pastille de la tâche) est gardé.
+func (r *Runner) Clear(id string) error {
+	if r.Busy(id) {
+		return errors.New("ce job est en cours : annulez-le d'abord")
+	}
+	r.setAnalyzed(id, nil)
+	r.setOverrides(id, nil)
+	r.set(id, func(jr *jobRun) { *jr = jobRun{status: Status{State: "idle"}} })
+	return nil
 }
 
 func (r *Runner) Cancel(id string) {
@@ -473,6 +523,58 @@ func (r *Runner) StartFixDates(id string) error {
 	return r.start(id, true, true, nil, false)
 }
 
+// StartRestore prépare (analyze) ou lance la restauration d'une tâche miroir ou
+// sauvegarde : les fichiers de droite (la sauvegarde) absents ou différents à
+// gauche y sont recopiés ; rien n'est supprimé à gauche. L'analyse affiche la
+// liste : on peut écarter des éléments (sens "none") avant de restaurer ;
+// tout autre sens est ignoré (la sauvegarde n'est jamais modifiée).
+func (r *Runner) StartRestore(id string, analyze bool, ov map[string]string, order []string) error {
+	job, err := r.store.Get(id)
+	if err != nil {
+		return err
+	}
+	if job.Options.Mode == syncer.TwoWay {
+		return errors.New("la restauration concerne les tâches miroir ou sauvegarde")
+	}
+	if r.Busy(id) {
+		return errors.New("ce job est déjà en cours ou en file d'attente")
+	}
+	keep := map[string]string{}
+	for p, d := range ov {
+		if d == syncer.DirNone {
+			keep[p] = d
+		}
+	}
+	r.mu.Lock()
+	if r.restore == nil {
+		r.restore = map[string]bool{}
+	}
+	r.restore[id] = true
+	if r.order == nil {
+		r.order = map[string][]string{}
+	}
+	if len(order) > 0 && !analyze {
+		r.order[id] = order
+	} else {
+		delete(r.order, id)
+	}
+	r.mu.Unlock()
+	if analyze {
+		r.setOverrides(id, nil)
+		return r.start(id, false, true, nil, false)
+	}
+	r.setOverrides(id, keep)
+	return r.start(id, true, true, nil, false)
+}
+
+func (r *Runner) takeRestore(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v := r.restore[id]
+	delete(r.restore, id)
+	return v
+}
+
 func (r *Runner) takeDatesOnly(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -604,7 +706,10 @@ func (r *Runner) start(id string, doSync, interactive bool, choices map[string]s
 	if doSync {
 		state = "syncing"
 	}
-	reuse := doSync && interactive && r.reusable(job) != nil
+	r.mu.Lock()
+	restoring := r.restore[id]
+	r.mu.Unlock()
+	reuse := doSync && interactive && r.reusable(job, restoring) != nil
 	r.set(job.ID, func(jr *jobRun) {
 		old := *jr
 		// "waiting" tant que les dossiers ne sont pas réservés (voir acquire)
@@ -695,7 +800,14 @@ func (r *Runner) fail(job Job, err error) {
 		r.store.AppendLog(job.ID, msg)
 		return
 	}
-	r.set(job.ID, func(jr *jobRun) { jr.status.State = "error"; jr.status.Message = msg })
+	missing := errors.Is(err, errLeftMissing)
+	empty := missing || errors.Is(err, syncer.ErrEmptySource)
+	r.set(job.ID, func(jr *jobRun) {
+		jr.status.State = "error"
+		jr.status.Message = msg
+		jr.status.EmptySource = empty
+		jr.status.LeftMissing = missing
+	})
 	log.Printf("job %q : ERREUR %v", job.Name, err)
 	r.store.AppendLog(job.ID, "ERREUR : "+msg)
 	r.store.update(job.ID, func(j *Job) { j.LastRun = time.Now(); j.LastResult = "Erreur : " + msg })
@@ -730,16 +842,42 @@ func summarize(p *syncer.Plan) *Summary {
 
 func (r *Runner) runSync(ctx context.Context, cancel context.CancelFunc, job Job, doSync, interactive bool, choices map[string]string, onProg func(syncer.Progress)) {
 	defer cancel()
+	defer stayAwake()() // pas de mise en veille pendant le passage
 	verb := "Analyse"
 	if doSync {
 		verb = "Synchronisation"
 	}
-	r.store.AppendLog(job.ID, fmt.Sprintf("── %s : %s ⇄ %s (%s)", verb, job.Left, job.Right, job.Options.Mode))
+	orig := job // tâche telle qu'enregistrée (empreinte de l'analyse réutilisable)
+	restoring := r.takeRestore(job.ID)
+	if restoring {
+		verb = "Analyse de la restauration"
+		job.Options.Mode = syncer.Restore
+		job.Options.KeepDates = true
+		job.Options.MaxChanges = 0
+		tag := "preview"
+		if doSync {
+			verb, tag = "Restauration", "run"
+			defer r.setAnalyzed(job.ID, nil)
+			defer r.store.update(job.ID, func(j *Job) {
+				// résultat marqué comme restauration (OK, erreur ou annulation) :
+				// l'interface lui donne une pastille à part
+				if !strings.HasPrefix(j.LastResult, "Restauration") {
+					j.LastResult = "Restauration : " + j.LastResult
+				}
+			})
+		}
+		r.set(job.ID, func(jr *jobRun) { jr.status.Restore = tag })
+	}
+	sides := fmt.Sprintf("%s ⇄ %s", job.Left, job.Right)
+	if restoring { // sens de la restauration : sauvegarde (droite) → gauche
+		sides = fmt.Sprintf("%s → %s", job.Right, job.Left)
+	}
+	r.store.AppendLog(job.ID, fmt.Sprintf("── %s : %s (%s)", verb, sides, job.Options.Mode))
 	if job.Log == "detail" { // journal détaillé de la tâche : débit de chaque transfert
 		job.Options.Detail = func(m string) { r.store.AppendLog(job.ID, m) }
 	}
 	t0 := time.Now()
-	log.Printf("job %q : %s démarrée (%s ⇄ %s, %s)", job.Name, verb, job.Left, job.Right, job.Options.Mode)
+	log.Printf("job %q : %s démarrée (%s, %s)", job.Name, verb, sides, job.Options.Mode)
 	defer func() {
 		st := r.Status(job.ID)
 		log.Printf("job %q : %s finie en %s → %s : %s", job.Name, verb, fmtDur(time.Since(t0)), st.State, st.Message)
@@ -749,12 +887,70 @@ func (r *Runner) runSync(ctx context.Context, cancel context.CancelFunc, job Job
 	defer close(stopSum)
 	go r.periodicSummary(job, t0, stopSum)
 
+	if restoring {
+		// la sauvegarde (droite) doit exister ; le dossier d'origine (gauche) est
+		// recréé s'il a disparu, pourvu que le lecteur, la clé ou le serveur soit là.
+		// Accès disque limités dans le temps et interruptibles (lecteur qui ne répond pas).
+		r.set(job.ID, func(jr *jobRun) { jr.status.Message = "Vérification de la sauvegarde…" })
+		Debugf("job %q : restauration : vérification de la sauvegarde %s", job.Name, job.Right)
+		var dir string
+		var missing bool
+		if err := diskStep(ctx, func() { dir, missing = endpointMissing(job.Right) }); err != nil {
+			r.fail(job, fmt.Errorf("sauvegarde : %w", err))
+			return
+		}
+		if missing {
+			r.fail(job, fmt.Errorf("sauvegarde introuvable : %s", dir))
+			return
+		}
+		r.set(job.ID, func(jr *jobRun) { jr.status.Message = "Création du dossier de gauche…" })
+		Debugf("job %q : restauration : dossier de gauche %s", job.Name, job.Left)
+		var made string
+		var cerr error
+		if err := diskStep(ctx, func() { made, cerr = createRight(job.Left) }); err != nil {
+			r.fail(job, fmt.Errorf("côté gauche : %w", err))
+			return
+		}
+		if cerr != nil {
+			r.store.AppendLog(job.ID, "Création du dossier de gauche impossible : "+cerr.Error())
+			log.Printf("job %q : création du dossier de gauche impossible : %v", job.Name, cerr)
+		} else if made != "" {
+			r.store.AppendLog(job.ID, "Dossier de gauche recréé : "+made)
+			log.Printf("job %q : dossier de gauche recréé : %s", job.Name, made)
+		}
+		Debugf("job %q : restauration : ouverture des deux côtés", job.Name)
+	}
+	if !restoring && (job.Options.Mode == syncer.Mirror || job.Options.Mode == syncer.Backup) {
+		// dossier de gauche disparu alors que la sauvegarde est là : proposer de restaurer
+		var dir string
+		var lmiss, rmiss bool
+		if err := diskStep(ctx, func() {
+			if dir, lmiss = endpointMissing(job.Left); lmiss {
+				_, rmiss = endpointMissing(job.Right)
+			}
+		}); err != nil {
+			r.fail(job, fmt.Errorf("côté gauche : %w", err))
+			return
+		}
+		if lmiss && !rmiss {
+			r.fail(job, fmt.Errorf("%w : %s", errLeftMissing, dir))
+			return
+		}
+	}
 	left, err := r.open(job.ID, job.Left, "left")
 	if err != nil {
 		r.fail(job, fmt.Errorf("côté gauche : %w", err))
 		return
 	}
 	defer left.Close()
+	if job.CreateRight && !restoring {
+		if made, err := createRight(job.Right); err != nil {
+			r.store.AppendLog(job.ID, "Création du dossier de droite impossible : "+err.Error())
+		} else if made != "" {
+			r.store.AppendLog(job.ID, "Dossier de droite créé : "+made)
+			log.Printf("job %q : dossier de droite créé : %s", job.Name, made)
+		}
+	}
 	right, err := r.open(job.ID, job.Right, "right")
 	if err != nil {
 		r.fail(job, fmt.Errorf("côté droit : %w", err))
@@ -771,7 +967,7 @@ func (r *Runner) runSync(ctx context.Context, cancel context.CancelFunc, job Job
 	go r.noteRemote(job.ID, map[string]vfs.FS{"left": left, "right": right})
 	var plan *syncer.Plan
 	if doSync && interactive {
-		plan = r.reusable(job) // analyse récente du même job : pas besoin de tout relire
+		plan = r.reusable(orig, restoring) // analyse récente du même job : pas besoin de tout relire
 	}
 	if plan != nil {
 		r.store.AppendLog(job.ID, "Synchronisation à partir de l'analyse affichée (sans relire les deux côtés)")
@@ -782,7 +978,7 @@ func (r *Runner) runSync(ctx context.Context, cancel context.CancelFunc, job Job
 		}
 	}
 	if !doSync {
-		r.setAnalyzed(job.ID, &analyzedPlan{plan: plan, at: time.Now(), sig: jobSig(job)})
+		r.setAnalyzed(job.ID, &analyzedPlan{plan: plan, at: time.Now(), sig: jobSig(orig), restore: restoring})
 	}
 	r.continueSync(ctx, job, plan, prev, left, right, doSync, interactive, choices, onProg)
 }
@@ -822,10 +1018,31 @@ func (r *Runner) scanAndPlan(ctx context.Context, job Job, left, right vfs.FS, p
 	r.store.update(job.ID, func(j *Job) { j.LastScan = [2]int{len(ls), len(rs)} })
 	syncer.AlignExcluded(ls, rs, skL, skR)
 	plan, err := syncer.BuildPlan(ls, rs, prev, job.Options)
-	if err == nil {
-		plan.AddExcluded(skL, skR)
+	if err != nil {
+		return nil, err
 	}
-	return plan, err
+	if job.Options.CompareHash {
+		th := time.Now()
+		opt := job.Options
+		opt.OnHash = func(done, total int, bytes int64) {
+			show(fmt.Sprintf("Comparaison du contenu (empreintes)… %d / %d fichiers, %s lus", done, total, syncer.Human(bytes)))
+		}
+		before := len(plan.Actions)
+		syncer.CompareHashes(ctx, plan, left, right, prev, opt)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		r.store.AppendLog(job.ID, fmt.Sprintf("Comparaison des empreintes en %s : %d fichier(s) de contenu différent malgré la même date",
+			fmtDur(time.Since(th)), len(plan.Actions)-before))
+		if n := len(plan.HashFailed); n > 0 {
+			r.store.AppendLog(job.ID, fmt.Sprintf("Empreinte impossible pour %d fichier(s), comparés par la date seulement :", n))
+			for _, m := range plan.HashFailed[:min(n, 10)] {
+				r.store.AppendLog(job.ID, "   "+m)
+			}
+		}
+	}
+	plan.AddExcluded(skL, skR)
+	return plan, nil
 }
 
 // actionWhy décrit les deux côtés d'une action pour le journal détaillé.
@@ -942,9 +1159,15 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 			jr.status.State = "done"
 			jr.status.Summary = sum
 			jr.status.Message = fmt.Sprintf("Analyse terminée : %d action(s), %d inchangé(s)", len(plan.Actions), plan.Unchanged)
+			if job.Options.Mode == syncer.Restore {
+				jr.status.Message = fmt.Sprintf("Restauration prête (droite → gauche) : %d élément(s) à restaurer, %d inchangé(s). Pour écarter un élément, cliquez sur sa flèche (ou clic droit › Ne pas restaurer), puis « ♻ Restaurer ».", len(plan.Actions), plan.Unchanged)
+				if len(plan.Actions) == 0 {
+					jr.status.Message = "Rien à restaurer : la gauche contient déjà tout le contenu de la sauvegarde."
+				}
+			}
 		})
 		r.store.AppendLog(job.ID, fmt.Sprintf("Analyse : %d action(s), %d conflit(s), %d inchangé(s)", len(plan.Actions), plan.Conflicts, plan.Unchanged))
-		if len(plan.Actions) == 0 { // rien à faire : les deux côtés sont à jour, c'est un passage complet
+		if len(plan.Actions) == 0 && job.Options.Mode != syncer.Restore { // rien à faire : les deux côtés sont à jour, c'est un passage complet
 			r.store.update(job.ID, func(j *Job) { j.LastRun = time.Now(); j.LastResult = "À jour, rien à faire" })
 		}
 		return
@@ -1054,7 +1277,9 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 			Debugf("job %q : %s %s (%d o) %s", job.Name, res.Kind, res.Path, res.Size, map[bool]string{true: "OK", false: res.Err}[res.Err == ""])
 		}
 	})
-	if err := r.store.SaveState(job.ID, newState); err != nil {
+	if job.Options.Mode == syncer.Restore {
+		// restauration : l'état de la tâche (sauvegarde) n'est pas touché
+	} else if err := r.store.SaveState(job.ID, newState); err != nil {
 		r.store.AppendLog(job.ID, "ERREUR : enregistrement de l'état : "+err.Error())
 	}
 	if plan.DatesFixed > 0 || plan.DatesFailed > 0 || plan.DatesImprecise > 0 {
@@ -1099,7 +1324,11 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 	r.store.AppendLog(job.ID, lines...)
 	sum.Errors, sum.Canceled = nErr, nCanc
 	sum.Synced = true
+	restoring := job.Options.Mode == syncer.Restore
 	msg := fmt.Sprintf("Synchronisation terminée : %d action(s)", len(results))
+	if restoring {
+		msg = fmt.Sprintf("Restauration terminée (droite → gauche) : %d action(s)", len(results))
+	}
 	result := "OK"
 	if nErr > 0 {
 		msg += fmt.Sprintf(", %d erreur(s)", nErr)
@@ -1118,6 +1347,9 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 	} else if ctx.Err() != nil || nCanc > 0 {
 		done := len(results) - nErr - nCanc
 		msg = fmt.Sprintf("Synchronisation annulée : %d faite(s), %d annulée(s)", done, nCanc)
+		if restoring {
+			msg = fmt.Sprintf("Restauration annulée (droite → gauche) : %d faite(s), %d annulée(s)", done, nCanc)
+		}
 		result = fmt.Sprintf("Annulé : %d/%d fait(s)", done, len(results))
 		if nErr > 0 {
 			msg += fmt.Sprintf(", %d erreur(s)", nErr)
@@ -1183,7 +1415,7 @@ func (r *Runner) setupShadows(job Job, left, right vfs.FS, doSync bool) {
 	// en administrateur, les fichiers verrouillés sont toujours lus dans un
 	// instantané (relance demandée pour un fichier verrouillé, option non cochée)
 	locked := r.store.Setting("vssLocked", "off") == "on" || vfs.Elevated()
-	snap := doSync && r.store.Setting("vssSnapshot", "off") == "on" && job.Options.Mode != syncer.TwoWay
+	snap := doSync && r.store.Setting("vssSnapshot", "off") == "on" && job.Options.Mode != syncer.TwoWay && job.Options.Mode != syncer.Restore
 	logf := func(m string) { r.store.AppendLog(job.ID, m) }
 	if l, ok := left.(*vfs.Local); ok && snap {
 		set := vfs.NewShadowSet(logf)

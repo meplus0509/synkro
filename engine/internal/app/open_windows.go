@@ -3,7 +3,9 @@
 package app
 
 import (
+	"errors"
 	"os/exec"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -12,6 +14,11 @@ import (
 // openLocal ouvre un fichier avec son application (ou le montre dans l'explorateur).
 func openLocal(p string, reveal bool) error {
 	if reveal {
+		// un guillemet (impossible dans un nom Windows) fermerait l'argument de la
+		// ligne de commande : refusé
+		if strings.ContainsRune(p, '"') {
+			return errors.New("chemin invalide")
+		}
 		cmd := exec.Command("explorer.exe")
 		// explorer attend « /select,"chemin" » tel quel
 		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe /select,"` + p + `"`}

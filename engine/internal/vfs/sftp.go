@@ -187,7 +187,12 @@ func newSFTP(cl *sftp.Client, cfg SFTPConfig) (*SFTP, error) {
 	return sf, nil
 }
 
-func (s *SFTP) abs(p string) string { return path.Join(s.root, p) }
+func (s *SFTP) abs(p string) string {
+	if UnsafeRel(p) || strings.Contains(p, "\\") {
+		return path.Join(s.root, "\x00chemin-refuse")
+	}
+	return path.Join(s.root, p)
+}
 
 // walkWorkers est le nombre de dossiers lus en parallèle : sur SFTP chaque lecture
 // coûte un aller-retour réseau, les paralléliser divise d'autant la durée d'analyse.
@@ -243,6 +248,11 @@ func (s *SFTP) Walk(fn func(Entry) (bool, error)) error {
 			}
 			for _, info := range res.infos {
 				if info.Mode()&os.ModeSymlink != 0 {
+					continue
+				}
+				// nom inutilisable ou dangereux renvoyé par le serveur (« .. »,
+				// séparateurs, « : »…) : ignoré, il ne doit jamais devenir un chemin local
+				if n := info.Name(); n == "" || n == "." || n == ".." || strings.ContainsAny(n, "/\\:\x00") {
 					continue
 				}
 				rel := info.Name()
@@ -525,4 +535,52 @@ func browseClient(cfg SFTPConfig) (*sftp.Client, error) {
 	browseConns[key] = b
 	browseMu.Unlock()
 	return cl, nil
+}
+
+// MkdirSFTP crée le dossier p (et ses parents) sur le serveur ; created=false
+// s'il existait déjà. Un chemin relatif part du dossier de connexion.
+func MkdirSFTP(cfg SFTPConfig, p string) (full string, created bool, err error) {
+	cl, err := browseClient(cfg)
+	if err != nil {
+		return "", false, err
+	}
+	if p == "" {
+		p = "."
+	}
+	if !strings.HasPrefix(p, "/") {
+		home, _ := cl.Getwd()
+		p = path.Join(home, p)
+	}
+	p = path.Clean(p)
+	if st, err := cl.Stat(p); err == nil {
+		if !st.IsDir() {
+			return p, false, fmt.Errorf("%s existe déjà et n'est pas un dossier", p)
+		}
+		return p, false, nil
+	}
+	if err := cl.MkdirAll(p); err != nil {
+		return p, false, fmt.Errorf("création de %s : %w", p, err)
+	}
+	return p, true, nil
+}
+
+// RenameSFTP renomme le dossier p (même dossier parent) ; renvoie le nouveau chemin.
+func RenameSFTP(cfg SFTPConfig, p, name string) (string, error) {
+	cl, err := browseClient(cfg)
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(p, "/") {
+		home, _ := cl.Getwd()
+		p = path.Join(home, p)
+	}
+	p = path.Clean(p)
+	np := path.Join(path.Dir(p), name)
+	if _, err := cl.Stat(np); err == nil {
+		return "", fmt.Errorf("%s existe déjà", np)
+	}
+	if err := cl.Rename(p, np); err != nil {
+		return "", fmt.Errorf("renommage de %s : %w", p, err)
+	}
+	return np, nil
 }

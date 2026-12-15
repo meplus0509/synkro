@@ -28,7 +28,7 @@ func (l *Local) rroot() string {
 	return l.Root
 }
 
-func (l *Local) rabs(p string) string { return filepath.Join(l.rroot(), filepath.FromSlash(p)) }
+func (l *Local) rabs(p string) string { return confine(l.rroot(), p) }
 
 // Snapshot fait lire tout le dossier dans un instantané (Volume Shadow Copy) pris
 // maintenant : fichiers cohérents et jamais verrouillés. Écritures inchangées.
@@ -60,7 +60,19 @@ func NewLocal(root string) (*Local, error) {
 	return &Local{Root: abs}, nil
 }
 
-func (l *Local) abs(p string) string { return filepath.Join(l.Root, filepath.FromSlash(p)) }
+func (l *Local) abs(p string) string { return confine(l.Root, p) }
+
+// confine : chemin complet de p (relatif, séparé par « / ») sous root. Un chemin
+// qui sortirait du dossier (« .. », chemin absolu, lecteur, flux NTFS « : » sous
+// Windows) — par exemple un nom renvoyé par un serveur SFTP malveillant — donne
+// un chemin invalide (octet nul) : l'opération échoue au lieu d'écrire ailleurs.
+func confine(root, p string) string {
+	full := filepath.Join(root, filepath.FromSlash(p))
+	if !UnsafeRel(p) {
+		return full
+	}
+	return filepath.Join(root, "\x00chemin-refuse")
+}
 
 func (l *Local) Walk(fn func(Entry) (bool, error)) error {
 	// Racine terminée par un séparateur : si la racine est elle-même une jonction
@@ -193,7 +205,16 @@ func (l *Local) mkdirs(dir string) error {
 	return os.MkdirAll(dir, 0o755)
 }
 
+// Create : on tente d'abord la création directe (le dossier parent existe presque
+// toujours, créé plus tôt dans le passage) ; les vérifications du dossier du job
+// et la création des parents ne se font qu'en cas d'échec « introuvable ».
+// Économise deux accès disque par fichier copié.
 func (l *Local) Create(p string) (io.WriteCloser, error) {
+	if f, err := os.Create(l.abs(p)); err == nil {
+		return f, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	if err := l.mkdirs(filepath.Dir(l.abs(p))); err != nil {
 		return nil, err
 	}

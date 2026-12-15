@@ -33,6 +33,11 @@ BrandingText "${APP} ${VERSION}"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1036 "ProductName" "${APP}"
 VIAddVersionKey /LANG=1036 "FileDescription" "Installation de ${APP}"
+VIAddVersionKey /LANG=1033 "ProductName" "${APP}"
+VIAddVersionKey /LANG=1033 "FileDescription" "${APP} setup"
+VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "${APP}"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1036 "LegalCopyright" "${APP}"
@@ -40,6 +45,12 @@ VIAddVersionKey /LANG=1036 "LegalCopyright" "${APP}"
 !define MUI_ICON "synkro.ico"
 !define MUI_UNICON "synkro.ico"
 !define MUI_ABORTWARNING
+; langue : proposée au premier lancement, puis mémorisée
+!define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
+!define MUI_LANGDLL_REGISTRY_KEY "Software\Synkro"
+!define MUI_LANGDLL_REGISTRY_VALUENAME "InstallerLanguage"
+!define MUI_LANGDLL_WINDOWTITLE "Synkro"
+!define MUI_LANGDLL_INFO "Langue / Language :"
 
 ; ---------- variables ----------
 Var Portable      ; 1 = mode portable
@@ -57,27 +68,22 @@ Var hDesk
 Var hNote
 
 ; ---------- pages ----------
-!define MUI_WELCOMEPAGE_TITLE "Bienvenue dans l'installation de ${APP} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "${APP} garde deux dossiers à l'identique, ou en sauvegarde l'un vers l'autre : dossiers de ce PC, clé USB ou disque externe, serveur distant en SFTP.$\r$\n$\r$\n\
-• Analyse d'abord : la liste de ce qui serait copié, supprimé ou en conflit, avant de toucher à quoi que ce soit.$\r$\n\
-• Miroir, sauvegarde ou synchronisation dans les deux sens.$\r$\n\
-• Corbeille : les fichiers remplacés ou supprimés restent récupérables.$\r$\n\
-• Planification, groupes de tâches, fichiers verrouillés (Outlook…), pause et vitesse réglable pendant les transferts.$\r$\n$\r$\n\
-Cliquez sur Suivant pour continuer."
+!define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
 !insertmacro MUI_PAGE_WELCOME
 Page custom ModePage ModeLeave
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirPre
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW DirShow
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirLeave
-!define MUI_DIRECTORYPAGE_TEXT_TOP "Dossier où installer ${APP}. Cliquez sur Parcourir pour en choisir un autre."
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(DirTop)"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_TITLE "Installation de ${APP} terminée"
-!define MUI_FINISHPAGE_TEXT "${APP} est installé dans :$\r$\n$INSTDIR"
+!define MUI_FINISHPAGE_TITLE "$(FinTitle)"
+!define MUI_FINISHPAGE_TEXT "$(FinText)"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Synkro.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Lancer ${APP} maintenant"
-!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\LISEZMOI.txt"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "Afficher le fichier LISEZMOI"
+!define MUI_FINISHPAGE_RUN_TEXT "$(FinRun)"
+!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\$(ReadmeFile)"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(FinReadme)"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
 !insertmacro MUI_PAGE_FINISH
 
@@ -85,6 +91,89 @@ Page custom ModePage ModeLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "English"
+
+; ---------- textes (français / anglais) ----------
+LangString WelcomeTitle ${LANG_FRENCH} "Bienvenue dans l'installation de ${APP} ${VERSION}"
+LangString WelcomeTitle ${LANG_ENGLISH} "Welcome to the ${APP} ${VERSION} setup"
+LangString WelcomeText ${LANG_FRENCH} "${APP} garde deux dossiers à l'identique, ou en sauvegarde l'un vers l'autre : dossiers de ce PC, clé USB ou disque externe, serveur distant en SFTP.$\r$\n$\r$\n\
+• Analyse d'abord : la liste de ce qui serait copié, supprimé ou en conflit, avant de toucher à quoi que ce soit.$\r$\n\
+• Miroir, sauvegarde ou synchronisation dans les deux sens.$\r$\n\
+• Corbeille : les fichiers remplacés ou supprimés restent récupérables.$\r$\n\
+• Planification, groupes de tâches, fichiers verrouillés (Outlook…), pause et vitesse réglable pendant les transferts.$\r$\n$\r$\n\
+Cliquez sur Suivant pour continuer."
+LangString WelcomeText ${LANG_ENGLISH} "${APP} keeps two folders identical, or backs one up to the other: folders on this PC, USB key or external disk, remote server over SFTP.$\r$\n$\r$\n\
+• Analysis first: the list of what would be copied, deleted or in conflict, before anything is touched.$\r$\n\
+• Mirror, backup or two-way synchronization.$\r$\n\
+• Recycle bin: replaced or deleted files stay recoverable.$\r$\n\
+• Scheduling, task groups, locked files (Outlook…), pause and adjustable speed during transfers.$\r$\n$\r$\n\
+Click Next to continue."
+LangString DirTop ${LANG_FRENCH} "Dossier où installer ${APP}. Cliquez sur Parcourir pour en choisir un autre."
+LangString DirTop ${LANG_ENGLISH} "Folder where ${APP} will be installed. Click Browse to choose another one."
+LangString FinTitle ${LANG_FRENCH} "Installation de ${APP} terminée"
+LangString FinTitle ${LANG_ENGLISH} "${APP} setup complete"
+LangString FinText ${LANG_FRENCH} "${APP} est installé dans :$\r$\n$INSTDIR"
+LangString FinText ${LANG_ENGLISH} "${APP} is installed in:$\r$\n$INSTDIR"
+LangString FinRun ${LANG_FRENCH} "Lancer ${APP} maintenant"
+LangString FinRun ${LANG_ENGLISH} "Start ${APP} now"
+LangString FinReadme ${LANG_FRENCH} "Afficher le fichier LISEZMOI"
+LangString FinReadme ${LANG_ENGLISH} "Show the README file"
+LangString ModeTitle ${LANG_FRENCH} "Type d'installation"
+LangString ModeTitle ${LANG_ENGLISH} "Installation type"
+LangString ModeUpdate ${LANG_FRENCH} "${APP} est déjà installé dans $DefInstalled : il sera mis à jour (tâches et réglages gardés)."
+LangString ModeUpdate ${LANG_ENGLISH} "${APP} is already installed in $DefInstalled: it will be updated (tasks and settings kept)."
+LangString ModeSub ${LANG_FRENCH} "Choisissez comment utiliser ${APP} sur ce PC."
+LangString ModeSub ${LANG_ENGLISH} "Choose how to use ${APP} on this PC."
+LangString ModeInst ${LANG_FRENCH} "Installé (recommandé)"
+LangString ModeInst ${LANG_ENGLISH} "Installed (recommended)"
+LangString ModeInstNote ${LANG_FRENCH} "Dans C:\Program Files : menu Démarrer, désinstallation par Paramètres › Applications. Vos tâches et réglages sont dans %APPDATA%\Synkro."
+LangString ModeInstNote ${LANG_ENGLISH} "In C:\Program Files: Start menu, uninstall from Settings › Apps. Your tasks and settings are in %APPDATA%\Synkro."
+LangString ModePort ${LANG_FRENCH} "Portable (clé USB, disque externe, dossier à emporter)"
+LangString ModePort ${LANG_ENGLISH} "Portable (USB key, external disk, folder to carry along)"
+LangString ModePortNote ${LANG_FRENCH} "Tout reste dans le dossier choisi, tâches et réglages compris (sous-dossier synkro-data). Rien n'est inscrit dans Windows."
+LangString ModePortNote ${LANG_ENGLISH} "Everything stays in the chosen folder, tasks and settings included (synkro-data subfolder). Nothing is registered in Windows."
+LangString ModeSM ${LANG_FRENCH} "Ajouter ${APP} au menu Démarrer"
+LangString ModeSM ${LANG_ENGLISH} "Add ${APP} to the Start menu"
+LangString ModeDesk ${LANG_FRENCH} "Créer un raccourci sur le bureau"
+LangString ModeDesk ${LANG_ENGLISH} "Create a desktop shortcut"
+LangString ModePortHint ${LANG_FRENCH} "Mode portable : lancez Synkro.exe depuis son dossier. Le raccourci sur le bureau ne marcherait que sur ce PC."
+LangString ModePortHint ${LANG_ENGLISH} "Portable mode: start Synkro.exe from its folder. The desktop shortcut would only work on this PC."
+LangString DirPortTitle ${LANG_FRENCH} "Emplacement de la version portable"
+LangString DirPortTitle ${LANG_ENGLISH} "Location of the portable version"
+LangString DirPortSub ${LANG_FRENCH} "Choisissez le dossier (sur une clé USB par exemple)."
+LangString DirPortSub ${LANG_ENGLISH} "Choose the folder (on a USB key for example)."
+LangString DirInstTitle ${LANG_FRENCH} "Emplacement de l'installation"
+LangString DirInstTitle ${LANG_ENGLISH} "Installation location"
+LangString DirInstSub ${LANG_FRENCH} "Choisissez le dossier où installer ${APP}."
+LangString DirInstSub ${LANG_ENGLISH} "Choose the folder where ${APP} will be installed."
+LangString ErrWrite ${LANG_FRENCH} "Impossible d'écrire dans ce dossier :$\r$\n$INSTDIR$\r$\n$\r$\nPour une version portable, choisissez un dossier à vous (bureau, clé USB…)."
+LangString ErrWrite ${LANG_ENGLISH} "Cannot write to this folder:$\r$\n$INSTDIR$\r$\n$\r$\nFor a portable version, choose a folder of your own (desktop, USB key…)."
+LangString Running ${LANG_FRENCH} "${APP} est ouvert (peut-être réduit près de l'horloge).$\r$\nFermez-le (clic droit sur son icône › Quitter), puis cliquez sur Recommencer."
+LangString Running ${LANG_ENGLISH} "${APP} is running (maybe minimized near the clock).$\r$\nClose it (right-click its icon › Quit), then click Retry."
+LangString WasPortable ${LANG_FRENCH} "Ce dossier contient une version portable de ${APP}.$\r$\n$\r$\nEn mode installé, ses tâches et réglages (sous-dossier synkro-data) ne seront plus utilisés : ils restent dans le dossier, rien n'est effacé.$\r$\n$\r$\nContinuer ?"
+LangString WasPortable ${LANG_ENGLISH} "This folder contains a portable version of ${APP}.$\r$\n$\r$\nIn installed mode, its tasks and settings (synkro-data subfolder) will no longer be used: they stay in the folder, nothing is erased.$\r$\n$\r$\nContinue?"
+LangString Copying ${LANG_FRENCH} "Copie dans $INSTDIR (autorisation de Windows demandée)…"
+LangString Copying ${LANG_ENGLISH} "Copying to $INSTDIR (Windows permission requested)…"
+LangString CopyFail ${LANG_FRENCH} "Synkro n'a pas pu être copié dans :$\r$\n$INSTDIR$\r$\n$\r$\nL'autorisation de Windows a peut-être été refusée. Relancez l'installation, ou choisissez un dossier à vous."
+LangString CopyFail ${LANG_ENGLISH} "Synkro could not be copied to:$\r$\n$INSTDIR$\r$\n$\r$\nWindows permission may have been refused. Run the setup again, or choose a folder of your own."
+LangString InstCanceled ${LANG_FRENCH} "Installation annulée."
+LangString InstCanceled ${LANG_ENGLISH} "Installation canceled."
+LangString Copied ${LANG_FRENCH} "Copié."
+LangString Copied ${LANG_ENGLISH} "Copied."
+LangString URunning ${LANG_FRENCH} "${APP} est ouvert (peut-être réduit près de l'horloge).$\r$\nFermez-le, puis cliquez sur Recommencer."
+LangString URunning ${LANG_ENGLISH} "${APP} is running (maybe minimized near the clock).$\r$\nClose it, then click Retry."
+LangString UCanceled ${LANG_FRENCH} "Désinstallation annulée : ${APP} est ouvert."
+LangString UCanceled ${LANG_ENGLISH} "Uninstall canceled: ${APP} is running."
+LangString Deleting ${LANG_FRENCH} "Suppression dans $INSTDIR (autorisation de Windows demandée)…"
+LangString Deleting ${LANG_ENGLISH} "Removing from $INSTDIR (Windows permission requested)…"
+LangString UFail ${LANG_FRENCH} "Les fichiers de ${APP} n'ont pas pu être supprimés de :$\r$\n$INSTDIR$\r$\n$\r$\nL'autorisation de Windows a peut-être été refusée."
+LangString UFail ${LANG_ENGLISH} "The ${APP} files could not be removed from:$\r$\n$INSTDIR$\r$\n$\r$\nWindows permission may have been refused."
+LangString UIncomplete ${LANG_FRENCH} "Désinstallation incomplète."
+LangString UIncomplete ${LANG_ENGLISH} "Uninstall incomplete."
+LangString UData ${LANG_FRENCH} "Supprimer aussi vos tâches, réglages et journaux ($APPDATA\Synkro) ?$\r$\n$\r$\nRépondez Non pour les retrouver si vous réinstallez ${APP}."
+LangString UData ${LANG_ENGLISH} "Also delete your tasks, settings and logs ($APPDATA\Synkro)?$\r$\n$\r$\nAnswer No to get them back if you reinstall ${APP}."
+LangString ReadmeFile ${LANG_FRENCH} "LISEZMOI.txt"
+LangString ReadmeFile ${LANG_ENGLISH} "README.txt"
 
 ; ---------- outils ----------
 
@@ -161,8 +250,14 @@ Function .onInit
   ${IfNot} ${Errors}
     StrCpy $Sub 1 ; relancé en administrateur : $INSTDIR vient de /D=
     SetSilent silent
+    ClearErrors
+    ${GetOptions} $R0 "/EN" $R1
+    ${IfNot} ${Errors}
+      StrCpy $LANGUAGE ${LANG_ENGLISH}
+    ${EndIf}
     Return
   ${EndIf}
+  !insertmacro MUI_LANGDLL_DISPLAY
   ; déjà installé : on propose le même dossier (mise à jour)
   ReadRegStr $DefInstalled HKLM "${UNINST_KEY}" "InstallLocation"
   ${If} $DefInstalled == ""
@@ -179,26 +274,26 @@ FunctionEnd
 ; ---------- page « Type d'installation » ----------
 Function ModePage
   ${If} $Update == 1
-    !insertmacro MUI_HEADER_TEXT "Type d'installation" "${APP} est déjà installé dans $DefInstalled : il sera mis à jour (tâches et réglages gardés)."
+    !insertmacro MUI_HEADER_TEXT "$(ModeTitle)" "$(ModeUpdate)"
   ${Else}
-    !insertmacro MUI_HEADER_TEXT "Type d'installation" "Choisissez comment utiliser ${APP} sur ce PC."
+    !insertmacro MUI_HEADER_TEXT "$(ModeTitle)" "$(ModeSub)"
   ${EndIf}
   nsDialogs::Create 1018
   Pop $0
   ${If} $0 == error
     Abort
   ${EndIf}
-  ${NSD_CreateRadioButton} 0 0 100% 12u "Installé (recommandé)"
+  ${NSD_CreateRadioButton} 0 0 100% 12u "$(ModeInst)"
   Pop $hInst
-  ${NSD_CreateLabel} 12u 13u -12u 20u "Dans C:\Program Files : menu Démarrer, désinstallation par Paramètres › Applications. Vos tâches et réglages sont dans %APPDATA%\Synkro."
+  ${NSD_CreateLabel} 12u 13u -12u 20u "$(ModeInstNote)"
   Pop $0
-  ${NSD_CreateRadioButton} 0 38u 100% 12u "Portable (clé USB, disque externe, dossier à emporter)"
+  ${NSD_CreateRadioButton} 0 38u 100% 12u "$(ModePort)"
   Pop $hPort
-  ${NSD_CreateLabel} 12u 51u -12u 20u "Tout reste dans le dossier choisi, tâches et réglages compris (sous-dossier synkro-data). Rien n'est inscrit dans Windows."
+  ${NSD_CreateLabel} 12u 51u -12u 20u "$(ModePortNote)"
   Pop $0
-  ${NSD_CreateCheckBox} 0 82u 100% 12u "Ajouter ${APP} au menu Démarrer"
+  ${NSD_CreateCheckBox} 0 82u 100% 12u "$(ModeSM)"
   Pop $hSM
-  ${NSD_CreateCheckBox} 0 96u 100% 12u "Créer un raccourci sur le bureau"
+  ${NSD_CreateCheckBox} 0 96u 100% 12u "$(ModeDesk)"
   Pop $hDesk
   ${NSD_CreateLabel} 0 116u 100% 20u ""
   Pop $hNote
@@ -228,7 +323,7 @@ Function ModeChanged
     ${NSD_Uncheck} $hSM
     EnableWindow $hSM 0
     ${NSD_Uncheck} $hDesk
-    ${NSD_SetText} $hNote "Mode portable : lancez Synkro.exe depuis son dossier. Le raccourci sur le bureau ne marcherait que sur ce PC."
+    ${NSD_SetText} $hNote "$(ModePortHint)"
   ${Else}
     EnableWindow $hSM 1
     ${NSD_SetText} $hNote ""
@@ -271,9 +366,9 @@ FunctionEnd
 
 Function DirShow
   ${If} $Portable == 1
-    !insertmacro MUI_HEADER_TEXT "Emplacement de la version portable" "Choisissez le dossier (sur une clé USB par exemple)."
+    !insertmacro MUI_HEADER_TEXT "$(DirPortTitle)" "$(DirPortSub)"
   ${Else}
-    !insertmacro MUI_HEADER_TEXT "Emplacement de l'installation" "Choisissez le dossier où installer ${APP}."
+    !insertmacro MUI_HEADER_TEXT "$(DirInstTitle)" "$(DirInstSub)"
   ${EndIf}
 FunctionEnd
 
@@ -282,7 +377,7 @@ Function DirLeave
   ${If} $R9 == 1
     StrCpy $NeedAdmin 0
   ${ElseIf} $Portable == 1
-    MessageBox MB_ICONEXCLAMATION|MB_OK "Impossible d'écrire dans ce dossier :$\r$\n$INSTDIR$\r$\n$\r$\nPour une version portable, choisissez un dossier à vous (bureau, clé USB…)."
+    MessageBox MB_ICONEXCLAMATION|MB_OK "$(ErrWrite)"
     Abort
   ${Else}
     StrCpy $NeedAdmin 1 ; Program Files… : Windows demandera l'autorisation
@@ -291,13 +386,13 @@ Function DirLeave
   retry:
   Call IsRunning
   ${If} $R9 == 1
-    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "${APP} est ouvert (peut-être réduit près de l'horloge).$\r$\nFermez-le (clic droit sur son icône › Quitter), puis cliquez sur Recommencer." IDRETRY retry
+    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "$(Running)" IDRETRY retry
     Abort
   ${EndIf}
   ; changement de mode dans un dossier existant
   ${If} $Portable == 0
   ${AndIf} ${FileExists} "$INSTDIR\portable"
-    MessageBox MB_ICONQUESTION|MB_YESNO "Ce dossier contient une version portable de ${APP}.$\r$\n$\r$\nEn mode installé, ses tâches et réglages (sous-dossier synkro-data) ne seront plus utilisés : ils restent dans le dossier, rien n'est effacé.$\r$\n$\r$\nContinuer ?" IDYES +2
+    MessageBox MB_ICONQUESTION|MB_YESNO "$(WasPortable)" IDYES +2
     Abort
   ${EndIf}
 FunctionEnd
@@ -310,13 +405,17 @@ Section "Synkro" SecMain
   ${AndIf} $NeedAdmin == 1
     ; Program Files… : une copie de l'installateur, relancée en administrateur
     ; et sans fenêtre, copie les fichiers et inscrit Synkro (voir $Sub)
-    DetailPrint "Copie dans $INSTDIR (autorisation de Windows demandée)…"
-    ExecShellWait "runas" "$EXEPATH" "/S /SUB /D=$INSTDIR"
-    ${IfNot} ${FileExists} "$INSTDIR\Synkro.exe"
-      MessageBox MB_ICONEXCLAMATION|MB_OK "Synkro n'a pas pu être copié dans :$\r$\n$INSTDIR$\r$\n$\r$\nL'autorisation de Windows a peut-être été refusée. Relancez l'installation, ou choisissez un dossier à vous."
-      Abort "Installation annulée."
+    DetailPrint "$(Copying)"
+    ${If} $LANGUAGE == ${LANG_ENGLISH}
+      ExecShellWait "runas" "$EXEPATH" "/S /SUB /EN /D=$INSTDIR"
+    ${Else}
+      ExecShellWait "runas" "$EXEPATH" "/S /SUB /D=$INSTDIR"
     ${EndIf}
-    DetailPrint "Copié."
+    ${IfNot} ${FileExists} "$INSTDIR\Synkro.exe"
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(CopyFail)"
+      Abort "$(InstCanceled)"
+    ${EndIf}
+    DetailPrint "$(Copied)"
   ${Else}
     ${If} $Sub == 1
       SetShellVarContext all ; inscription pour tous (HKLM)
@@ -324,6 +423,15 @@ Section "Synkro" SecMain
     SetOutPath "$INSTDIR"
     File "/oname=Synkro.exe" "${EXE}"
     File "LISEZMOI.txt"
+    File "README.txt"
+    ; langue de l'installateur : reprise par Synkro à son tout premier lancement
+    FileOpen $0 "$INSTDIR\synkro-lang.txt" w
+    ${If} $LANGUAGE == ${LANG_ENGLISH}
+      FileWrite $0 "en"
+    ${Else}
+      FileWrite $0 "fr"
+    ${EndIf}
+    FileClose $0
     ${If} $Portable == 1
       ; le fichier « portable » range les données à côté de l'exécutable
       FileOpen $0 "$INSTDIR\portable" w
@@ -375,6 +483,7 @@ Function un.onInit
     StrCpy $Sub 1
     SetSilent silent
   ${EndIf}
+  !insertmacro MUI_UNGETLANGUAGE
 FunctionEnd
 
 ; supprime un raccourci seulement s'il pointe vers ce Synkro-ci
@@ -399,6 +508,8 @@ Section "Uninstall"
   ${If} $Sub == 1
     Delete "$INSTDIR\Synkro.exe"
     Delete "$INSTDIR\LISEZMOI.txt"
+    Delete "$INSTDIR\README.txt"
+    Delete "$INSTDIR\synkro-lang.txt"
     Delete "$INSTDIR\${UNINST_EXE}"
     RMDir "$INSTDIR"
     SetShellVarContext all
@@ -409,8 +520,8 @@ Section "Uninstall"
   uretry:
   Call un.IsRunning
   ${If} $R9 == 1
-    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "${APP} est ouvert (peut-être réduit près de l'horloge).$\r$\nFermez-le, puis cliquez sur Recommencer." IDRETRY uretry
-    Abort "Désinstallation annulée : ${APP} est ouvert."
+    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "$(URunning)" IDRETRY uretry
+    Abort "$(UCanceled)"
   ${EndIf}
 
   ; raccourcis de l'utilisateur qui visent ce Synkro-ci
@@ -424,6 +535,8 @@ Section "Uninstall"
   ${If} $R9 == 1
     Delete "$INSTDIR\Synkro.exe"
     Delete "$INSTDIR\LISEZMOI.txt"
+    Delete "$INSTDIR\README.txt"
+    Delete "$INSTDIR\synkro-lang.txt"
     Delete "$INSTDIR\${UNINST_EXE}"
     RMDir "$INSTDIR"
     ; déjà administrateur (lancé par Paramètres) : l'inscription peut être côté machine
@@ -436,7 +549,7 @@ Section "Uninstall"
       DeleteRegKey HKCU "${UNINST_KEY}"
     ${EndIf}
   ${Else}
-    DetailPrint "Suppression dans $INSTDIR (autorisation de Windows demandée)…"
+    DetailPrint "$(Deleting)"
     ExecShellWait "runas" "$INSTDIR\${UNINST_EXE}" "/S /SUB"
     ; le désinstallateur travaille depuis une copie temporaire : on attend la fin
     StrCpy $3 0
@@ -448,8 +561,8 @@ Section "Uninstall"
       Sleep 500
     ${Loop}
     ${If} ${FileExists} "$INSTDIR\Synkro.exe"
-      MessageBox MB_ICONEXCLAMATION|MB_OK "Les fichiers de ${APP} n'ont pas pu être supprimés de :$\r$\n$INSTDIR$\r$\n$\r$\nL'autorisation de Windows a peut-être été refusée."
-      Abort "Désinstallation incomplète."
+      MessageBox MB_ICONEXCLAMATION|MB_OK "$(UFail)"
+      Abort "$(UIncomplete)"
     ${EndIf}
     ; le dossier vide est retiré par l'instance administrateur (attente brève)
     Sleep 1000
@@ -457,7 +570,7 @@ Section "Uninstall"
 
   ; tâches et réglages : gardés sauf demande explicite
   ${If} ${FileExists} "$APPDATA\Synkro\*.*"
-    MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "Supprimer aussi vos tâches, réglages et journaux ($APPDATA\Synkro) ?$\r$\n$\r$\nRépondez Non pour les retrouver si vous réinstallez ${APP}." /SD IDNO IDNO +2
+    MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "$(UData)" /SD IDNO IDNO +2
     RMDir /r "$APPDATA\Synkro"
   ${EndIf}
 SectionEnd

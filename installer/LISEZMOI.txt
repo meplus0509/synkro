@@ -1,4 +1,4 @@
-Synkro — synchronisation et sauvegarde de dossiers
+﻿Synkro — synchronisation et sauvegarde de dossiers
 ===================================================
 
 Synkro garde deux dossiers à l'identique, ou en sauvegarde l'un vers l'autre :
@@ -16,6 +16,8 @@ Ce qu'il fait
 - Fichiers verrouillés (Outlook…) copiés grâce aux instantanés Windows
   (en lançant Synkro en administrateur).
 - Pause, reprise et changement de vitesse pendant les transferts.
+- Restauration d'une sauvegarde, en choisissant quoi restaurer ; comparaison du contenu
+  par empreinte ; pas de mise en veille pendant une synchronisation.
 
 Mode installé ou portable
 -------------------------

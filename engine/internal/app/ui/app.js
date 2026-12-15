@@ -468,10 +468,21 @@ function jobDot(j) {
   const st = j.status.state, r = j.lastResult || '';
   if (st === 'analyzing' || st === 'syncing') return 'run';
   if (st === 'conflicts' || st === 'waiting' || st === 'queued') return 'wait';
+  // dernier passage = restauration : pastille violette (OK), framboise (erreur) ou mauve (annulée)
+  const rk = restoreKind(r);
+  if (rk && (st !== 'error' || j.status.restore === 'run')) return rk;
   if (st === 'error') return 'err';
   if (r === 'Erreur : Annulé') return 'cancel'; // ancienne façon d'écrire une annulation
   if (r) return okResult(r) ? 'ok' : /^Annulé/.test(r) && !/erreur/.test(r) ? 'cancel' : 'err';
   return st === 'done' ? 'ok' : '';
+}
+// résultat d'une restauration (« Restauration : OK », « Restauration : Annulé… »,
+// « Restauration : Erreur… ») → 'rok' | 'rcancel' | 'rerr' ; null sinon
+function restoreKind(r) {
+  if (!/^Restauration : /.test(r || '')) return null;
+  const s = r.slice('Restauration : '.length);
+  if (okResult(s)) return 'rok';
+  return /^Annulé/.test(s) && !/erreur/i.test(s) ? 'rcancel' : 'rerr';
 }
 function okResult(r) {
   return !!r && /^(OK|À jour|Dates|Le disque de droite n.enregistre)/.test(r) && !/erreur|impossible/i.test(r);
@@ -506,6 +517,7 @@ function checkSoloEnd() {
     if (!run.busySeen && Date.now() - run.started < 4000) continue; // le passage n'a pas encore démarré
     soloRuns.delete(id);
     if (j.status.state === 'conflicts') continue;
+    if (j.status.emptySource) continue; // à la place du bilan : proposition de restaurer
     showSeriesSummary({ started: run.started, label: j.name, solo: true }, [j]);
   }
 }
@@ -521,6 +533,8 @@ function showSeriesSummary(run, list) {
   const kind = j => {
     const r = j.lastResult || '', when = j.lastRun ? new Date(j.lastRun).getTime() : 0;
     if (when < run.started - 1000) return ['skip', 'non lancée'];
+    const rk = restoreKind(r);
+    if (rk) return [rk, r];
     if (okResult(r)) return ['ok', r];
     if (/^Annulé/.test(r)) return /erreur/.test(r) ? ['err', r] : ['cancel', r];
     return ['err', r || 'erreur'];
@@ -528,7 +542,9 @@ function showSeriesSummary(run, list) {
   const rows = list.map(j => [j, kind(j)]);
   const n = k => rows.filter(r => r[1][0] === k).length;
   const total = Math.round((Date.now() - run.started) / 1000);
-  $('#sum-title').textContent = run.solo ? `Synchronisation terminée : ${run.label}` : run.label ? `Série terminée : ${run.label}` : 'Série de tâches terminée';
+  const rk0 = run.solo && rows.length ? restoreKind(rows[0][0].lastResult) : null;
+  $('#sum-title').textContent = rk0 ? `${rk0 === 'rok' ? 'Restauration terminée' : rk0 === 'rcancel' ? 'Restauration annulée' : 'Restauration en erreur'} (droite → gauche) : ${run.label}` :
+    run.solo ? `Synchronisation terminée : ${run.label}` : run.label ? `Série terminée : ${run.label}` : 'Série de tâches terminée';
   $('#sum-head').textContent = run.solo ? `Durée ${duration(total)}` + (list[0].status.summary && list[0].status.summary.bytes ? ` · ${bytes(list[0].status.summary.bytes)} à copier au départ` : '')
     : `${list.length} tâche(s) · ${n('ok')} OK` + (n('cancel') ? ` · ${n('cancel')} annulée(s)` : '') +
     (n('err') ? ` · ${n('err')} en erreur` : '') + (n('skip') ? ` · ${n('skip')} non lancée(s)` : '') + ` · durée totale ${duration(total)}`;
@@ -536,7 +552,7 @@ function showSeriesSummary(run, list) {
     const s = j.status.summary || {};
     const done = s.synced ? `${s.toRight + s.toLeft + s.delLeft + s.delRight || 0} action(s)` : '';
     return h('tr', { class: 'sum-' + k },
-      h('td', {}, h('span', { class: 'dot ' + (k === 'ok' ? 'ok' : k === 'err' ? 'err' : k === 'cancel' ? 'cancel' : '') }), ' ', j.name),
+      h('td', {}, h('span', { class: 'dot ' + (k === 'skip' ? '' : k) }), ' ', j.name),
       h('td', {}, label),
       h('td', { class: 'muted' }, j.status.message || done),
       h('td', { class: 'num muted' }, j.lastRun && k !== 'skip' ? new Date(j.lastRun).toLocaleTimeString('fr-FR') : ''));
@@ -561,7 +577,8 @@ function showJobMenu(j, x, y, gname = null) {
   m.replaceChildren(...[
     h('div', { class: 'ctx-title' }, j.name),
     item('Analyser', () => act('analyze'), { disabled: busy }),
-    item('Synchroniser', () => $('#btn-sync').onclick(), { disabled: busy }),
+    item(!busy && j.status.restore === 'preview' ? '♻ Restaurer' : 'Synchroniser', () => $('#btn-sync').onclick(), { disabled: busy }),
+    j.options.mode !== 'two-way' ? item('♻ Restaurer…', () => restoreJob(j), { disabled: busy }) : null,
     busy ? item(j.status.state === 'queued' ? 'Retirer de la file d\'attente' : 'Annuler', () => act('cancel')) : null,
     h('hr'),
     item('Modifier…', () => openForm(j), { disabled: busy }),
@@ -681,7 +698,8 @@ function showItemMenu(p, isDir, x, y) {
   const item = (label, fn, opts = {}) => h('button', { type: 'button', class: opts.cls || '', disabled: opts.disabled ? '' : null,
     onclick: () => { hideMenu(); fn(); } }, label);
   const editable = canEdit() && under.some(z => z.kind !== 'same' && z.kind !== 'skip');
-  const setAll = d => { under.filter(z => z.kind !== 'same' && z.kind !== 'skip').forEach(z => setDir(z, d)); renderActions(); refresh(); };
+  const setAll = d => { under.filter(z => z.kind !== 'same' && z.kind !== 'skip' && !(rv && z.kind === 'leave')).forEach(z => setDir(z, d === 'restore' ? DIR_OF[z.kind] : d)); renderActions(); refresh(); };
+  const rv = restoreView();
   const local = s => ['local', 'usb'].includes((s === 'left' ? j.left : j.right).type);
   const viewItems = isDir ? [] : [
     ex('left') ? item('👁 Voir le contenu (gauche)', () => viewFile(p, 'left')) : null,
@@ -697,9 +715,11 @@ function showItemMenu(p, isDir, x, y) {
   m.replaceChildren(...[
     h('div', { class: 'ctx-title' }, p + (isDir ? '/' : '')),
     ...viewItems,
-    editable ? item('➜ Copier vers la droite', () => setAll('right')) : null,
-    editable ? item('⬅ Copier vers la gauche', () => setAll('left')) : null,
-    editable ? item('= Ne rien faire', () => setAll('none')) : null,
+    editable && rv ? item('♻ Restaurer', () => setAll('restore')) : null,
+    editable && rv ? item('= Ne pas restaurer', () => setAll('none')) : null,
+    editable && !rv ? item('➜ Copier vers la droite', () => setAll('right')) : null,
+    editable && !rv ? item('⬅ Copier vers la gauche', () => setAll('left')) : null,
+    editable && !rv ? item('= Ne rien faire', () => setAll('none')) : null,
     editable ? h('hr') : null,
     item(`🗑 Supprimer ${what} à gauche…`, () => deleteItem(p, isDir, 'left'), { cls: 'danger-text', disabled: busy || !ex('left') }),
     item(`🗑 Supprimer ${what} à droite…`, () => deleteItem(p, isDir, 'right'), { cls: 'danger-text', disabled: busy || !ex('right') }),
@@ -1057,7 +1077,7 @@ function renderGroup() {
   $('#empty').hidden = true; $('#job').hidden = true; $('#group-view').hidden = false;
   $('#gv-name').replaceChildren((key === ALL ? '🗂 Tout' : '📁 ' + key));
   const isNever = j => !j.lastRun || j.lastRun.startsWith('0001');
-  const GV_TEST = { ok: j => jobDot(j) === 'ok', err: j => jobDot(j) === 'err', cancel: j => jobDot(j) === 'cancel',
+  const GV_TEST = { ok: j => ['ok', 'rok'].includes(jobDot(j)), err: j => ['err', 'rerr'].includes(jobDot(j)), cancel: j => ['cancel', 'rcancel'].includes(jobDot(j)),
     run: j => ['run', 'wait'].includes(jobDot(j)), never: isNever };
   const cnt = k => list.filter(GV_TEST[k]).length;
   if (gvFilter && !cnt(gvFilter)) gvFilter = null; // plus rien dans ce filtre : on montre tout
@@ -1112,7 +1132,7 @@ async function renderJob(force) {
   const hd = jobDot(j);
   $('#job-name').replaceChildren(h('span', { class: 'dot head-dot ' + hd, title: j.lastResult ? 'Dernier passage : ' + j.lastResult : '' }), j.name,
     st.state === 'syncing' && st.paused ? h('span', { class: 'live-badge wait' }, '⏸ En pause') :
-    ['syncing', 'analyzing'].includes(st.state) ? h('span', { class: 'live-badge' }, st.state === 'syncing' ? 'Synchronisation en cours' : 'Analyse en cours') :
+    ['syncing', 'analyzing'].includes(st.state) ? h('span', { class: 'live-badge' }, st.state === 'syncing' ? (st.restore === 'run' ? '♻ Restauration en cours (droite → gauche)' : 'Synchronisation en cours') : st.restore === 'preview' ? 'Analyse de la restauration' : 'Analyse en cours') :
     ['queued', 'waiting'].includes(st.state) ? h('span', { class: 'live-badge wait' }, st.state === 'queued' ? 'En file d\'attente' : 'En attente') : '');
   renderSides(j);
   $('#job-meta').title = $('#job-meta').textContent = `${MODES[j.options.mode][1]} · dernier passage : ${fmtDate(j.lastRun)}${j.lastResult ? ' (' + j.lastResult + ')' : ''}` +
@@ -1123,7 +1143,9 @@ async function renderJob(force) {
   const nfix = !busy && j.options.mode !== 'two-way' && datesDismissed[j.id] !== String(st.startedAt) && st.summary && st.summary.datesToFix || 0;
   $('#dates-bar').hidden = !nfix;
   if (nfix) $('#dates-text').textContent = `⏱ ${nfix.toLocaleString('fr-FR')} fichier(s) identique(s) ont une date décalée de 1 ou 2 s par rapport à la gauche.`;
-  $('#btn-analyze').disabled = busy; $('#btn-sync').disabled = busy;
+  $('#btn-analyze').disabled = busy; $('#btn-sync').disabled = busy; $('#btn-clear').disabled = busy;
+  // pendant l'aperçu d'une restauration, le bouton principal devient « ♻ Restaurer »
+  $('#btn-restore').hidden = j.options.mode === 'two-way' || (!busy && st.restore === 'preview'); $('#btn-restore').disabled = busy;
   $('#btn-cancel').hidden = !busy;
   $('#btn-pause').hidden = st.state !== 'syncing';
   // vitesse de la synchro en cours (le menu n'est pas touché pendant qu'on s'en sert)
@@ -1138,8 +1160,14 @@ async function renderJob(force) {
   const box = $('#status-box');
   box.classList.toggle('err', st.state === 'error');
   box.classList.toggle('conflicts', ['conflicts', 'waiting', 'queued'].includes(st.state));
-  $('#btn-sync').textContent = st.state === 'conflicts' ? 'Résoudre les conflits…' : 'Synchroniser';
+  $('#btn-sync').textContent = st.state === 'conflicts' ? 'Résoudre les conflits…' : !busy && st.restore === 'preview' ? '♻ Restaurer' : 'Synchroniser';
   // ouvre la fenêtre des conflits une seule fois par passage
+  // miroir arrêté car la source est vide : proposer de restaurer la sauvegarde (une fois par passage)
+  if (st.state === 'error' && st.emptySource && emptyAskedFor !== j.id + '|' + st.startedAt && !document.querySelector('dialog[open]')) {
+    emptyAskedFor = j.id + '|' + st.startedAt;
+    askConfirm(`${st.leftMissing ? 'Le dossier de gauche n\'existe plus, mais la sauvegarde (à droite) est présente.' : 'La source (à gauche) est vide : le miroir a été arrêté pour ne pas effacer la sauvegarde (à droite).'}\n\nRestaurer les données de la sauvegarde vers la gauche ?\nUne analyse montrera d'abord ce qui sera restauré ; rien n'est copié avant votre accord.`,
+      { title: st.leftMissing ? 'Dossier de gauche introuvable' : 'Source vide', ok: '♻ Restaurer…' }).then(ok => { if (ok) restoreJob(j); });
+  }
   if (st.state === 'conflicts' && cfShownFor !== j.id + '|' + st.startedAt && !$('#dlg-conflicts').open) {
     cfShownFor = j.id + '|' + st.startedAt;
     openConflicts(j);
@@ -1221,7 +1249,7 @@ async function renderJob(force) {
   }
   // pourcentage d'avancement à côté du nombre d'actions
   // le message de départ (« N action(s) à effectuer ») ne bouge pas : on montre l'avancement
-  if (syncing) $('#status-msg').textContent = (/action\(s\) à effectuer$/.test(msg) ? `Synchronisation en cours : ${nf(p.doneActions)} / ${nf(p.totalActions)} action(s)` : msg) +
+  if (syncing) $('#status-msg').textContent = (/action\(s\) à effectuer$/.test(msg) ? `${st.restore === 'run' ? 'Restauration en cours (droite → gauche)' : 'Synchronisation en cours'} : ${nf(p.doneActions)} / ${nf(p.totalActions)} action(s)` : msg) +
     ' · ' + Math.floor(Math.min(100, pct)) + ' %';
   if (!fx) $('#status-sub').textContent = syncing
     ? `${p.doneActions}/${p.totalActions} actions · ${bytes(p.doneBytes)} / ${bytes(p.totalBytes)}${speed}${p.note ? ' · ⚠ ' + p.note : ''}${p.current ? ' · ' + p.current : ''}`
@@ -1383,17 +1411,26 @@ function setDir(a, d) {
 }
 function cycleDir(a) {
   if (!canEdit() || !editable(a)) return;
-  setDir(a, NEXT_DIR[DIR_OF[effKind(a)] || 'none']);
+  if (restoreView()) { // restauration : seulement « restaurer » ou « ne pas restaurer »
+    if (a.kind === 'leave') return;
+    setDir(a, effKind(a) === 'leave' ? DIR_OF[a.kind] : 'none');
+  } else setDir(a, NEXT_DIR[DIR_OF[effKind(a)] || 'none']);
   renderActions(); renderCards(effSummary((jobs.find(x => x.id === selected) || { status: {} }).status.summary));
 }
 // clic sur un dossier : tout son contenu prend le sens suivant
 function cycleFolder(rows) {
   if (!canEdit()) return;
-  rows = rows.filter(editable);
+  const rv = restoreView();
+  rows = rows.filter(a => editable(a) && !(rv && a.kind === 'leave'));
   if (!rows.length) return;
-  const dirs = new Set(rows.map(a => DIR_OF[effKind(a)] || 'none'));
-  const next = dirs.size === 1 ? NEXT_DIR[[...dirs][0]] : 'right';
-  rows.forEach(a => setDir(a, next));
+  if (rv) {
+    const off = rows.every(a => effKind(a) === 'leave');
+    rows.forEach(a => setDir(a, off ? DIR_OF[a.kind] : 'none'));
+  } else {
+    const dirs = new Set(rows.map(a => DIR_OF[effKind(a)] || 'none'));
+    const next = dirs.size === 1 ? NEXT_DIR[[...dirs][0]] : 'right';
+    rows.forEach(a => setDir(a, next));
+  }
   renderActions(); renderCards(effSummary((jobs.find(x => x.id === selected) || { status: {} }).status.summary));
 }
 // bilan recalculé avec les choix manuels
@@ -1960,6 +1997,70 @@ const isCur = (p, cur) => p === cur && (p !== '' || rootCur);
 // page ; deux lignes vides au-dessus et au-dessous donnent la bonne hauteur de
 // défilement. Rapide quel que soit le nombre de lignes (150 000 et plus).
 let rowQueue = { fns: [], index: new Map() };
+// Navigation au clavier dans la liste des actions : ligne « curseur » (kbPath),
+// posée par un clic ; ↑ ↓ changent de ligne, → déplie le dossier (puis descend
+// dans son contenu), ← replie le dossier déplié, sinon remonte (fichier : son
+// dossier, replié).
+let kbPath = null, treeDirs = new Set(), treeFiltering = false;
+function markKb() {
+  $$('#actions-body tr.kbcur').forEach(t => t.classList.remove('kbcur'));
+  if (kbPath === null) return;
+  const tr = $(`#actions-body tr[data-path="${CSS.escape(kbPath)}"]`);
+  if (tr) tr.classList.add('kbcur');
+}
+function kbShow() {
+  const i = rowQueue.index.get(kbPath);
+  if (i == null) return;
+  const wrap = $('#tab-actions .table-wrap'), head = $('#actions-head').offsetHeight || 0;
+  const y = i * ROW_H, top = wrap.scrollTop;
+  let st;
+  if (y < top) st = y;
+  else if (head + y + ROW_H > top + wrap.clientHeight) st = head + y + ROW_H - wrap.clientHeight;
+  renderWindow(true, st);
+  markKb();
+}
+function kbFold(p, open) {
+  if (treeFiltering) open ? folded.delete(p) : folded.add(p);
+  else open ? expanded.add(p) : expanded.delete(p);
+}
+const kbParent = p => p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '';
+document.addEventListener('keydown', e => {
+  const k = e.key;
+  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(k) || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  if (e.target.closest('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  if ($('#job').hidden || $('#tab-actions').hidden || !rowQueue.fns.length) return;
+  e.preventDefault();
+  const fns = rowQueue.fns;
+  let i = kbPath === null ? -1 : (rowQueue.index.get(kbPath) ?? -1);
+  if (k === 'ArrowDown' || k === 'ArrowUp') {
+    i = i < 0 ? 0 : Math.max(0, Math.min(fns.length - 1, i + (k === 'ArrowDown' ? 1 : -1)));
+    kbPath = fns[i][0];
+    return kbShow();
+  }
+  if (view !== 'tree' || kbPath === null) return;
+  const isDir = treeDirs.has(kbPath);
+  const isOpen = isDir && (rowQueue.index.get(kbPath) + 1 < fns.length) && fns[rowQueue.index.get(kbPath) + 1][0].startsWith(kbPath === '' ? '' : kbPath + '/') && kbPath !== fns[rowQueue.index.get(kbPath) + 1][0];
+  if (k === 'ArrowRight') {
+    if (!isDir) return;
+    if (!isOpen) { kbFold(kbPath, true); renderActions(); return kbShow(); }
+    kbPath = fns[rowQueue.index.get(kbPath) + 1][0]; // déjà ouvert : premier élément du dossier
+    return kbShow();
+  }
+  // ← : dossier déplié → replié (on reste dessus) ; dossier déjà replié → dossier
+  // parent ; fichier → son dossier, replié
+  if (isDir && isOpen) {
+    kbFold(kbPath, false);
+  } else if (isDir) {
+    if (kbPath === '') return;
+    kbPath = kbParent(kbPath);
+    return kbShow();
+  } else {
+    kbPath = kbParent(kbPath);
+    kbFold(kbPath, false);
+  }
+  renderActions();
+  kbShow();
+});
 let ROW_H = 33;            // hauteur d'une ligne, mesurée à l'affichage
 const ROW_MARGIN = 60;     // lignes créées en plus au-dessus et au-dessous
 let win = { first: -1, last: -1 };
@@ -2077,7 +2178,7 @@ function renderActionsInner(fresh) {
     }
     for (const i of order) {
       const a = plan[i];
-      rowFns.push([a.path, () => h('tr', { 'data-path': a.path, 'data-dir': a.isDir ? '1' : '0', class: (a.path === liveCurPath ? 'current ' : '') + (a.path === detailPath ? 'picked ' : '') + (markOf(i) === 'x' ? 'failed' : markOf(i) === '-' ? 'canceled' : a.conflict && !overrides.has(a.path) ? 'conflict' : ''), title: a.reason },
+      rowFns.push([a.path, () => h('tr', { 'data-path': a.path, 'data-dir': a.isDir ? '1' : '0', class: (a.path === liveCurPath ? 'current ' : '') + (a.path === kbPath ? 'kbcur ' : '') + (a.path === detailPath ? 'picked ' : '') + (markOf(i) === 'x' ? 'failed' : markOf(i) === '-' ? 'canceled' : a.conflict && !overrides.has(a.path) ? 'conflict' : ''), title: a.reason },
         h('td', { class: 'path', title: a.path }, a.path + (a.isDir ? '/' : '')),
         ...sideCells(a, 'left', i),
         h('td', { class: 'dircol' }, dirCell(a, i)),
@@ -2105,6 +2206,7 @@ function renderActionsInner(fresh) {
       }
     })(tree);
     const filtering = !!q || only || !!byCard;
+    treeFiltering = filtering; treeDirs = new Set();
     // un nœud est visible s'il correspond ou si un de ses descendants correspond
     const visible = new Map();
     if (filtering) (function vis(n) {
@@ -2154,7 +2256,7 @@ function renderActionsInner(fresh) {
       const isFolder = hasKids || k.isDir;
       return h('tr', {
         'data-path': k.path, 'data-dir': isFolder ? '1' : '0',
-        class: (isCur(k.path, liveCurPath) ? 'current ' : '') + (k.path === detailPath ? 'picked ' : '') + (hasKids ? 'dirrow ' : '') + (k.c.err ? 'failed' : k.c.cancel ? 'canceled' : (a && a.conflict && !overrides.has(a.path)) ? 'conflict' : ''),
+        class: (isCur(k.path, liveCurPath) ? 'current ' : '') + (k.path === kbPath ? 'kbcur ' : '') + (k.path === detailPath ? 'picked ' : '') + (hasKids ? 'dirrow ' : '') + (k.c.err ? 'failed' : k.c.cancel ? 'canceled' : (a && a.conflict && !overrides.has(a.path)) ? 'conflict' : ''),
         title: a ? a.reason : '', onclick: hasKids ? toggle : null,
       },
         h('td', { class: 'tree', title: k.path, style: `padding-left:${8 + depth * 18}px` },
@@ -2184,6 +2286,7 @@ function renderActionsInner(fresh) {
       for (const k of sorted(n)) {
         if (filtering && !visible.get(k)) continue;
         const open = k.kids.size > 0 && (filtering ? !folded.has(k.path) : expanded.has(k.path));
+        if (k.kids.size) treeDirs.add(k.path);
         rowFns.push([k.path, rowOf(k, depth, open)]);
         if (open) walk(k, depth + 1);
       }
@@ -2193,6 +2296,7 @@ function renderActionsInner(fresh) {
       const jj = jobs.find(x => x.id === selected);
       tree.name = jj ? jj.name : 'Tâche';
       const open = filtering ? !folded.has('') : expanded.has('');
+      treeDirs.add('');
       rowFns.push(['', rowOf(tree, 0, open)]);
       if (open) walk(tree, 1);
     }
@@ -2263,6 +2367,15 @@ function alertBox(msg) { $('#status-msg').textContent = msg; $('#status-box').cl
 
 // anti double-clic : un clic de plus dans la seconde qui suit est ignoré
 let lastAnalyzeClick = 0;
+// Effacer : vide l'écran (liste des actions, message) ; rien n'est touché sur les disques
+$('#btn-clear').onclick = async () => {
+  const jj = jobs.find(x => x.id === selected);
+  if (!jj || isBusy(jj)) return;
+  try { await api('POST', `/api/jobs/${jj.id}/clear`); } catch (e) { alertBox(e.message); return; }
+  overrides = new Map(); ovVer++; kbPath = null; if (detailPath !== null) pickRow(detailPath);
+  select(jj.id);
+  refresh();
+};
 $('#btn-analyze').onclick = () => {
   if (Date.now() - lastAnalyzeClick < 1000) return;
   lastAnalyzeClick = Date.now();
@@ -2271,6 +2384,7 @@ $('#btn-analyze').onclick = () => {
 $('#btn-sync').onclick = async () => {
   const jj = jobs.find(x => x.id === selected);
   if (jj && jj.status.state === 'conflicts') { openConflicts(jj); return; }
+  if (jj && jj.status.restore === 'preview') { runRestore(jj); return; }
   const j = jobs.find(x => x.id === selected);
   const s = j && effSummary(j.status.summary);
   const dels = s ? s.delLeft + s.delRight : 0;
@@ -2284,6 +2398,37 @@ $('#btn-sync').onclick = async () => {
   startSolo(selected);
   act('sync', ov || order ? { overrides: ov, order } : undefined);
 };
+// restauration en un clic (tâches miroir et sauvegarde) : droite → gauche, sans suppression
+// 1) analyse : la liste montre ce qui serait restauré (tout, par défaut) ;
+// 2) « ♻ Restaurer » : restauration, sans les éléments écartés
+let emptyAskedFor = '';
+async function restoreJob(j) {
+  if (!j || isBusy(j)) return;
+  if (selected !== j.id) select(j.id);
+  soloRuns.delete(j.id); // pas de bilan pour le passage précédent (ex. arrêté car la source était vide)
+  overrides = new Map(); ovVer++;
+  try { await api('POST', `/api/jobs/${j.id}/restore`, { analyze: true }); } catch (e) { alertBox(e.message); }
+  setTimeout(refresh, 150);
+}
+// la liste affichée est l'analyse d'une restauration
+function restoreView() {
+  const j = jobs.find(x => x.id === selected);
+  return !!(j && j.status.restore === 'preview');
+}
+async function runRestore(j) {
+  const s = effSummary(j.status.summary);
+  const n = s ? s.toLeft : 0;
+  if (!n) { alertBox('Rien à restaurer.'); return; }
+  const ok = await askConfirm(`Restaurer « ${j.name} » ?\n\n${n} élément(s) de la sauvegarde (à droite) seront recopiés à gauche.\nRien n'est supprimé à gauche, et la sauvegarde n'est pas modifiée.\n` +
+    (j.options.useTrash ? 'Les fichiers remplacés à gauche sont gardés dans .synkro-trash.' : '⚠ Les fichiers remplacés à gauche ne sont pas gardés (corbeille .synkro-trash désactivée).'),
+    { title: 'Restaurer la sauvegarde', ok: '♻ Restaurer' });
+  if (!ok) return;
+  const ov = canEdit() && overrides.size ? Object.fromEntries([...overrides].filter(([, d]) => d === 'none')) : undefined;
+  startSolo(j.id);
+  try { await api('POST', `/api/jobs/${j.id}/restore`, { overrides: ov, order: userCopyOrder() }); } catch (e) { alertBox(e.message); }
+  setTimeout(refresh, 150);
+}
+$('#btn-restore').onclick = () => restoreJob(jobs.find(x => x.id === selected));
 // liste triée par l'utilisateur (Élément, Date, Taille…) : la copie suit cet ordre
 function userCopyOrder() {
   const sortBy = colPrefs().sort;
@@ -2409,7 +2554,10 @@ function buildEditor(fs, side) {
     if (!ep.sftp.host || !ep.sftp.user) { out.className = 'test-result bad'; out.textContent = '✗ Indiquez d\'abord l\'hôte et l\'utilisateur.'; return; }
     out.className = 'test-result'; out.textContent = '';
     const p = await browseFolder(ep.sftp.path, path => api('POST', '/api/browse-sftp', { jobId: editingId || '', side, endpoint: ep, path: path || '' }),
-      `Choisir un dossier sur ${ep.sftp.user}@${ep.sftp.host}`);
+      `Choisir un dossier sur ${ep.sftp.user}@${ep.sftp.host}`,
+      (path, name) => api('POST', '/api/mkdir-sftp', { jobId: editingId || '', side, endpoint: ep, path, name }),
+      (path, name) => api('POST', '/api/rename-sftp', { jobId: editingId || '', side, endpoint: ep, path, name }),
+      path => api('POST', '/api/create-endpoint', { jobId: editingId || '', side, endpoint: { ...ep, sftp: { ...ep.sftp, path } } }));
     if (p) $('.s-path', box).value = p;
   };
   $('.test', box).onclick = async () => {
@@ -2418,8 +2566,22 @@ function buildEditor(fs, side) {
     try {
       const r = await api('POST', '/api/test-endpoint', { jobId: editingId || '', side, endpoint: readEp(box) });
       out.className = 'test-result ' + (r.ok ? 'ok' : 'bad'); out.textContent = (r.ok ? '✓ ' : '✗ ') + r.message;
-    } catch (e) { out.className = 'test-result bad'; out.textContent = '✗ ' + e.message; }
+      if (!r.ok) offerCreate(r.message);
+    } catch (e) { out.className = 'test-result bad'; out.textContent = '✗ ' + e.message; offerCreate(e.message); }
   };
+  // dossier introuvable (le lecteur, la clé ou le serveur répond) : proposer de le créer
+  async function offerCreate(msg) {
+    if (!NOT_FOUND.test(msg)) return;
+    const ep = readEp(box);
+    const where = ep.type === 'sftp' ? (ep.sftp && ep.sftp.path) : ep.path;
+    if (!await askConfirm(`Le dossier ${where || ''} n'existe pas.\n\nLe créer maintenant ?`, { title: 'Dossier introuvable', ok: '📁 Créer le dossier' })) return;
+    const out = $('.test-result', box);
+    try {
+      const r = await api('POST', '/api/create-endpoint', { jobId: editingId || '', side, endpoint: ep });
+      out.className = 'test-result ok'; out.textContent = '✓ Dossier créé : ' + (r.path || where);
+      $('.test', box).onclick();
+    } catch (e) { out.className = 'test-result bad'; out.textContent = '✗ Création impossible : ' + e.message; }
+  }
 }
 function toggleType(box) {
   const t = $('.seg input:checked', box).value;
@@ -2525,6 +2687,8 @@ function openForm(job, isCopy) {
   form.copyCreated.checked = !!o.copyCreated;
   form.copyAttrs.checked = !!o.copyAttrs;
   form.fixDates.checked = !o.keepDates;
+  form.compareHash.checked = !!o.compareHash;
+  form.createRight.checked = job && job.id ? !!job.createRight : true; // nouvelle tâche : coché
   form.maxKBps.value = o.maxKBps || 0;
   form.parallel.value = o.parallel || 0;
   form.copyOrder.value = o.copyOrder || '';
@@ -2618,7 +2782,9 @@ form.onsubmit = async ev => {
       copyCreated: form.copyCreated.checked,
       copyAttrs: form.copyAttrs.checked,
       keepDates: !form.fixDates.checked,
+      compareHash: form.compareHash.checked,
     },
+    createRight: form.createRight.checked,
     autoMinutes: form.periodic.checked ? Math.max(1, (parseInt(form.autoH.value, 10) || 0) * 60 + (parseInt(form.autoM.value, 10) || 0)) : 0,
     syncOnPlug: form.syncOnPlug.checked,
     onChange: form.onChange.checked,
@@ -2668,13 +2834,48 @@ function askTrash() {
 // ---------- Sélecteur de dossier (navigateur) ----------
 // Fenêtre « Choisir un dossier ». lister(p) renvoie { path, parent, dirs, links, note, error } ;
 // par défaut, les dossiers de cet ordinateur. sep : séparateur des chemins affichés.
-function browseFolder(start, lister, title) {
+// dossier parent d'un chemin Windows ou Unix ('' s'il n'y en a pas)
+function parentPath(p) {
+  const s = p.replace(/[\\/]+$/, '');
+  const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+  if (i < 0) return '';
+  let q = s.slice(0, i);
+  if (/^[A-Za-z]:$/.test(q)) q += '\\';
+  if (q === '') q = s[0] === '/' ? '/' : '';
+  return q === p ? '' : q;
+}
+const NOT_FOUND = /exist|introuvable|cannot find|not find|not found|no such/i;
+function browseFolder(start, lister, title, maker, renamer, creator) {
   const d = $('#dlg-browse');
+  if (!lister) {
+    maker = (p, name) => api('POST', '/api/mkdir', { path: p, name });
+    renamer = (p, name) => api('POST', '/api/rename', { path: p, name });
+    creator = p => api('POST', '/api/create-endpoint', { endpoint: { type: 'local', path: p } });
+  }
+  const menu = $('#browse-menu');
+  menu.hidden = true;
   lister = lister || (p => api('GET', '/api/browse?path=' + encodeURIComponent(p || '')));
+  $('#browse-mkdir').hidden = !maker;
   $('h2', d).textContent = title || 'Choisir un dossier';
   return new Promise(resolve => {
-    let cur = start, seq = 0;
-    async function load(p) {
+    let cur = start, seq = 0, sel = '', join = n => n;
+    // renommer le sous-dossier choisi (F2 ou clic droit)
+    async function rename(name) {
+      menu.hidden = true;
+      if (!renamer || !name) return;
+      const nn = await askText('Renommer le dossier', `Nouveau nom de « ${name} » :`, name);
+      if (!nn || nn === name) return;
+      try { await renamer(join(name), nn); sel = ''; load(cur); }
+      catch (e) { $('#browse-list').prepend(h('li', { class: 'note err' }, 'Renommage impossible : ' + e.message)); }
+    }
+    function showMenu(name, x, y) {
+      const it = (label, fn) => h('button', { type: 'button', onclick: () => { menu.hidden = true; fn(); } }, label);
+      menu.replaceChildren(it('📂 Ouvrir', () => load(join(name))), renamer ? it('✏ Renommer… (F2)', () => rename(name)) : null);
+      placeMenu(menu, x, y);
+    }
+    d.onmousedown = e => { if (!menu.contains(e.target)) menu.hidden = true; };
+    d.onkeydown = e => { if (e.key === 'F2' && sel && e.target.id !== 'browse-path') { e.preventDefault(); rename(sel); } };
+    async function load(p, note) {
       const my = ++seq;
       const ul = $('#browse-list');
       ul.replaceChildren(h('li', { class: 'note' }, 'Lecture…'));
@@ -2686,30 +2887,58 @@ function browseFolder(start, lister, title) {
         ul.replaceChildren();
         const links = new Set(r.links || []);
         const sep = r.path.includes('\\') ? '\\' : '/';
-        const join = name => r.path.replace(/[\\/]$/, '') + sep + name;
+        join = name => r.path.replace(/[\\/]$/, '') + sep + name;
+        sel = '';
+        if (note) ul.append(h('li', { class: 'note' }, note));
         if (r.note) ul.append(h('li', { class: 'note' }, r.note));
         for (const name of r.dirs) {
-          ul.append(h('li', { ondblclick: () => load(join(name)), onclick: e => {
+          const pick = e => {
             $$('#browse-list li').forEach(x => x.style.fontWeight = ''); e.currentTarget.style.fontWeight = '600';
-            $('#browse-path').value = join(name);
-          }, title: links.has(name) ? 'Jonction / lien vers un autre dossier' : '' }, (links.has(name) ? '🔗 ' : '📁 ') + name));
+            $('#browse-path').value = join(name); sel = name;
+          };
+          ul.append(h('li', { ondblclick: () => load(join(name)), onclick: pick,
+            oncontextmenu: e => { e.preventDefault(); pick(e); showMenu(name, e.clientX, e.clientY); }, title: links.has(name) ? 'Jonction / lien vers un autre dossier' : '' }, (links.has(name) ? '🔗 ' : '📁 ') + name));
         }
         if (!r.dirs.length) ul.append(h('li', { class: 'note' }, 'Aucun sous-dossier.'));
         if (r.error) ul.append(h('li', { class: 'note err' }, 'Lecture incomplète : ' + r.error));
       } catch (e) {
         if (my !== seq) return;
+        // dossier introuvable : on remonte au premier parent existant (sinon
+        // « Nouveau dossier » créerait le dossier au mauvais endroit)
+        const up = parentPath(p || '');
+        if (up && NOT_FOUND.test(e.message)) {
+          // dossier introuvable : proposer de le créer ; sinon, premier parent existant
+          if (!note && creator && await askConfirm(`Le dossier ${p} n'existe pas.\n\nLe créer maintenant ?`, { title: 'Dossier introuvable', ok: '📁 Créer le dossier' })) {
+            try { await creator(p); load(p); return; }
+            catch (e2) { note = 'Création impossible : ' + e2.message; }
+          }
+          if (my !== seq) return;
+          load(up, note || `Le dossier ${p} n'existe pas : premier dossier parent existant affiché.`);
+          return;
+        }
         $('#browse-path').value = p || '';
         ul.replaceChildren(h('li', { class: 'note err' }, 'Impossible d\'ouvrir ce dossier : ' + e.message));
       }
     }
+    $('#browse-mkdir').onclick = async () => {
+      const name = await askText('Nouveau dossier', `Nom du nouveau dossier dans ${cur} :`, 'Nouveau dossier');
+      if (!name) return;
+      try { const r = await maker(cur, name); load(r.path); }
+      catch (e) { $('#browse-list').prepend(h('li', { class: 'note err' }, 'Création impossible : ' + e.message)); }
+    };
     $('#browse-path').onkeydown = e => { if (e.key === 'Enter') load($('#browse-path').value); };
-    $('#browse-ok').onclick = () => { seq++; d.close(); resolve($('#browse-path').value || cur); };
+    $('#browse-ok').onclick = () => { seq++; menu.hidden = true; d.close(); resolve($('#browse-path').value || cur); };
     $('#browse-cancel').onclick = () => { seq++; d.close(); resolve(null); };
     d.oncancel = () => { seq++; resolve(null); };
     load(start); d.showModal();
   });
 }
 
+// clic sur une ligne : elle devient la ligne du curseur clavier
+$('#actions-body').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-path]');
+  if (tr) { kbPath = tr.dataset.path; markKb(); }
+});
 // double-clic sur une ligne de la liste : détail (le bouton de sens garde son propre rôle)
 $('#actions-body').addEventListener('dblclick', e => {
   if (e.target.closest('.dircol, .dirbtn, .twist')) return;

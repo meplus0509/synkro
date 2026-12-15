@@ -36,3 +36,23 @@ func TestWalkLinkedRoot(t *testing.T) {
 		t.Fatalf("liens vers dossier trouvés : %d", n)
 	}
 }
+
+// Un chemin qui sortirait du dossier n'est jamais utilisé tel quel.
+func TestConfine(t *testing.T) {
+	root := t.TempDir()
+	l := &Local{Root: root}
+	for _, p := range []string{"../x", "a/../../x", "/etc/passwd", "a/\x00b"} {
+		if !UnsafeRel(p) {
+			t.Errorf("%q devrait être refusé", p)
+		}
+		if w, err := l.Create(p); err == nil {
+			w.Close()
+			t.Errorf("création de %q acceptée", p)
+		}
+	}
+	for _, p := range []string{"", "a", "a/b.txt", "..x/y", "a..b"} {
+		if UnsafeRel(p) {
+			t.Errorf("%q devrait être accepté", p)
+		}
+	}
+}

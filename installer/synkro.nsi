@@ -61,6 +61,7 @@ Var DefInstalled  ; dossier proposé en mode installé
 Var NeedAdmin     ; 1 = le dossier choisi demande les droits d'administrateur
 Var Sub           ; 1 = instance relancée en administrateur (sans fenêtre)
 Var Update        ; 1 = Synkro déjà installé : mise à jour
+Var AutoUpd       ; 1 = mise à jour lancée par Synkro (/UPDATE) : sans questions
 Var hInst
 Var hPort
 Var hSM
@@ -70,6 +71,7 @@ Var hNote
 ; ---------- pages ----------
 !define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$(WelcomeText)"
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfAuto
 !insertmacro MUI_PAGE_WELCOME
 Page custom ModePage ModeLeave
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirPre
@@ -78,6 +80,7 @@ Page custom ModePage ModeLeave
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(DirTop)"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE FinishPre
 !define MUI_FINISHPAGE_TITLE "$(FinTitle)"
 !define MUI_FINISHPAGE_TEXT "$(FinText)"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Synkro.exe"
@@ -244,6 +247,7 @@ Function .onInit
   StrCpy $NeedAdmin 0
   StrCpy $Update 0
   StrCpy $Sub 0
+  StrCpy $AutoUpd 0
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/SUB" $R1
@@ -255,6 +259,28 @@ Function .onInit
     ${IfNot} ${Errors}
       StrCpy $LANGUAGE ${LANG_ENGLISH}
     ${EndIf}
+    Return
+  ${EndIf}
+  ; /UPDATE [/PORTABLE] [/EN] /D=dossier : mise à jour lancée par Synkro
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $AutoUpd 1
+    StrCpy $Update 1
+    StrCpy $WantSM 0
+    StrCpy $WantDesk 0
+    StrCpy $LANGUAGE ${LANG_FRENCH}
+    ClearErrors
+    ${GetOptions} $R0 "/EN" $R1
+    ${IfNot} ${Errors}
+      StrCpy $LANGUAGE ${LANG_ENGLISH}
+    ${EndIf}
+    ClearErrors
+    ${GetOptions} $R0 "/PORTABLE" $R1
+    ${IfNot} ${Errors}
+      StrCpy $Portable 1
+    ${EndIf}
+    Call AutoPrep
     Return
   ${EndIf}
   !insertmacro MUI_LANGDLL_DISPLAY
@@ -271,8 +297,63 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+; mise à jour automatique : attendre que Synkro se ferme, droits nécessaires
+Function AutoPrep
+  StrCpy $R7 0
+  autowait:
+  Call IsRunning
+  ; contrôle direct : Synkro.exe encore ouvert = impossible à ouvrir en écriture
+  ${If} $R9 == 0
+  ${AndIf} ${FileExists} "$INSTDIR\Synkro.exe"
+    ClearErrors
+    FileOpen $R6 "$INSTDIR\Synkro.exe" a
+    ${If} ${Errors}
+      StrCpy $R9 1
+    ${Else}
+      FileClose $R6
+    ${EndIf}
+  ${EndIf}
+  ${If} $R9 == 1
+    IntOp $R7 $R7 + 1
+    ${If} $R7 < 60
+      Sleep 500
+      Goto autowait
+    ${EndIf}
+    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "$(Running)" IDRETRY autowait
+    Abort
+  ${EndIf}
+  Call Writable
+  ${If} $R9 == 1
+    StrCpy $NeedAdmin 0
+  ${ElseIf} $Portable == 1
+    MessageBox MB_ICONEXCLAMATION|MB_OK "$(ErrWrite)"
+    Abort
+  ${Else}
+    StrCpy $NeedAdmin 1
+  ${EndIf}
+FunctionEnd
+
+Function SkipIfAuto
+  ${If} $AutoUpd == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; fin d'une mise à jour automatique : Synkro est rouvert, sans page de fin
+Function FinishPre
+  ${If} $AutoUpd == 1
+    ${If} ${FileExists} "$INSTDIR\Synkro.exe"
+      Exec '"$INSTDIR\Synkro.exe"'
+    ${EndIf}
+    Abort
+  ${EndIf}
+FunctionEnd
+
 ; ---------- page « Type d'installation » ----------
 Function ModePage
+  ${If} $AutoUpd == 1
+    Abort
+  ${EndIf}
   ${If} $Update == 1
     !insertmacro MUI_HEADER_TEXT "$(ModeTitle)" "$(ModeUpdate)"
   ${Else}
@@ -353,6 +434,9 @@ FunctionEnd
 
 ; ---------- page « Emplacement » ----------
 Function DirPre
+  ${If} $AutoUpd == 1
+    Abort
+  ${EndIf}
   ; dossier par défaut adapté au mode, proposé quand le mode change
   ${If} $LastMode != $Portable
     ${If} $Portable == 1
@@ -400,6 +484,9 @@ FunctionEnd
 ; ---------- installation ----------
 
 Section "Synkro" SecMain
+  ${If} $AutoUpd == 1
+    SetAutoClose true ; pas de clic sur « Suivant » à la fin de la copie
+  ${EndIf}
   ${If} $Sub == 0
   ${AndIf} $Portable == 0
   ${AndIf} $NeedAdmin == 1
@@ -424,14 +511,7 @@ Section "Synkro" SecMain
     File "/oname=Synkro.exe" "${EXE}"
     File "LISEZMOI.txt"
     File "README.txt"
-    ; langue de l'installateur : reprise par Synkro à son tout premier lancement
-    FileOpen $0 "$INSTDIR\synkro-lang.txt" w
-    ${If} $LANGUAGE == ${LANG_ENGLISH}
-      FileWrite $0 "en"
-    ${Else}
-      FileWrite $0 "fr"
-    ${EndIf}
-    FileClose $0
+    Delete "$INSTDIR\synkro-lang.txt" ; ancienne méthode (0.1.3) : la langue va dans settings.json
     ${If} $Portable == 1
       ; le fichier « portable » range les données à côté de l'exécutable
       FileOpen $0 "$INSTDIR\portable" w
@@ -457,6 +537,25 @@ Section "Synkro" SecMain
     ${If} $Sub == 1
       Return ; l'instance visible s'occupe des raccourcis
     ${EndIf}
+  ${EndIf}
+
+  ; langue de l'installateur : écrite dans settings.json s'il n'existe pas encore
+  ; (données : synkro-data en portable, sinon %APPDATA%\Synkro) ; jamais modifié s'il existe
+  ${If} $Portable == 1
+    StrCpy $R5 "$INSTDIR\synkro-data"
+  ${Else}
+    SetShellVarContext current
+    StrCpy $R5 "$APPDATA\Synkro"
+  ${EndIf}
+  ${IfNot} ${FileExists} "$R5\settings.json"
+    CreateDirectory "$R5"
+    FileOpen $0 "$R5\settings.json" w
+    ${If} $LANGUAGE == ${LANG_ENGLISH}
+      FileWrite $0 '{$\r$\n  "lang": "en"$\r$\n}$\r$\n'
+    ${Else}
+      FileWrite $0 '{$\r$\n  "lang": "fr"$\r$\n}$\r$\n'
+    ${EndIf}
+    FileClose $0
   ${EndIf}
 
   ; raccourcis : pour l'utilisateur

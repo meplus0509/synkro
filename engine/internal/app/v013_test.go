@@ -192,8 +192,15 @@ func TestClear(t *testing.T) {
 	if p, _ := r.Details(j.ID); len(p) == 0 {
 		t.Fatal("analyse vide")
 	}
+	store.update(j.ID, func(x *Job) { x.LastResult = "OK" })
 	if err := r.Clear(j.ID); err != nil {
 		t.Fatal(err)
+	}
+	if !r.Status(j.ID).Cleared {
+		t.Fatal("après Effacer : Status.Cleared attendu (pastille blanche)")
+	}
+	if x, _ := store.Get(j.ID); x.LastResult != "OK" {
+		t.Fatalf("après Effacer : dernier résultat perdu (%q)", x.LastResult)
 	}
 	if p, _ := r.Details(j.ID); len(p) != 0 || r.Status(j.ID).State != "idle" {
 		t.Fatalf("après Effacer : %d action(s), %s", len(p), r.Status(j.ID).State)

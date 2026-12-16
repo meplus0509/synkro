@@ -7,6 +7,21 @@
   if (lang !== 'en') return;
   document.documentElement.lang = 'en';
   const D = {
+    // 0.1.4
+    "✓ Activer la tâche": "✓ Enable the task", "⊘ Désactiver la tâche": "⊘ Disable the task",
+    "toutes ces tâches sont désactivées": "all these tasks are disabled",
+    "tâche désactivée : activez-la d'abord (clic droit › Activer la tâche)": "task disabled: enable it first (right-click › Enable the task)",
+    "tâche en cours : attendez la fin ou annulez-la pour la désactiver": "task running: wait for the end or cancel it to disable it",
+    "Restaurer (aperçu, puis F9 de nouveau pour lancer la restauration)": "Restore (preview, then F9 again to start the restore)",
+    "Le fichier contiendra les identifiants (mots de passe SFTP) : il est obligatoirement chiffré avec un mot de passe, à saisir pour l'importer. Sans lui, le fichier ne peut pas être ouvert : notez-le bien.": "The file will contain the credentials (SFTP passwords): it must be encrypted with a password, to be entered when importing it. Without it, the file cannot be opened: write it down.",
+    "Vous pouvez protéger le fichier par un mot de passe (facultatif) : il faudra le saisir pour l'importer. Sans lui, le fichier ne peut pas être ouvert : notez-le bien.": "You can protect the file with a password (optional): it will have to be entered to import it. Without it, the file cannot be opened: write it down.",
+    "Ce fichier est protégé par un mot de passe : saisissez-le pour l'importer.": "This file is protected by a password: enter it to import it.",
+    "S'ils sont inclus, le fichier est obligatoirement protégé par un mot de passe (chiffré). Sans eux, il faudra les saisir de nouveau après l'import.": "If included, the file must be protected by a password (encrypted). Without them, you will have to enter them again after importing.",
+    "les mots de passe ne sont exportés que dans un fichier protégé par mot de passe": "passwords are only exported in a password-protected file",
+    "4 caractères au moins.": "At least 4 characters.", "Les deux mots de passe sont différents.": "The two passwords are different.",
+    "La télécharger et l'installer maintenant ? Le fichier d'installation est téléchargé, puis Synkro se ferme, la mise à jour se fait toute seule et Synkro se rouvre.": "Download and install it now? The setup file is downloaded, then Synkro closes, the update runs by itself and Synkro opens again.",
+    "Nouveautés :": "What's new:", "Ouvrir la page de téléchargement ?": "Open the download page?",
+    "une tâche est en cours : attendez qu'elle soit finie": "a task is running: wait until it is finished",
     // 0.1.3
     "Rien": "Nothing", "plus récent": "newer", "plus gros": "bigger", "supprimé de ce côté": "deleted on this side", "Série de tâches terminée": "Task series finished",
     "➜ Copier vers la droite": "➜ Copy to the right", "⬅ Copier vers la gauche": "⬅ Copy to the left", "= Ne rien faire": "= Do nothing",
@@ -276,7 +291,13 @@
     'Clic : replier / déplier · clic droit : lancer le groupe…': 'Click: collapse / expand · right-click: run the group…', 'Ajouter au groupe :': 'Add to group:', 'Retirer du groupe :': 'Remove from group:', 'Résultat de la série': 'Series result',
   };
   const P = [
-    [/^(\d+) en attente$/, '$1 waiting'],
+    [/^Tâche activée : (.*)$/, 'Task enabled: $1'], [/^Tâche désactivée : (.*)$/, 'Task disabled: $1'],
+    [/^⊘ Tâche désactivée \(clic droit › Activer la tâche\) · (.*)$/, (m, rest) => '⊘ Task disabled (right-click › Enable the task) · ' + tr(rest)],
+    [/^La version (.*) de Synkro est disponible \(installée : (.*)\)\.$/, 'Synkro version $1 is available (installed: $2).'],
+    [/^La mise à jour n'a pas pu être installée : (.*)$/, 'The update could not be installed: $1'],
+    [/^(\d+) tâche\(s\) exportée\(s\)(.*)\.$/, (m, n, rest) => `${n} task(s) exported` + rest.replace(', mots de passe compris', ', passwords included').replace(', sans les mots de passe', ', without passwords').replace(', fichier protégé par mot de passe', ', password-protected file') + '.'],
+    [/^Fichier : (.*)$/, 'File: $1'],
+    [/^(\d+) en attente$/, '$1 waiting'], [/^… (\d+) en attente$/, '… $1 waiting'],
     [/^(Miroir|Bidirectionnel|Sauvegarde)( · déjà présente)?$/, (m, a, b) => ({ Miroir: 'Mirror', Bidirectionnel: 'Two-way', Sauvegarde: 'Backup' })[a] + (b ? ' · already present' : '')],
     [/^(.*) · exporté le (.*?)(?: depuis (.*?))? · (\d+) tâche\(s\)( · mots de passe inclus| · sans les mots de passe)?( · fichier protégé)?$/,
       (m, f, w, mc, n, pw, pr) => `${f} · exported on ${w}${mc ? ' from ' + mc : ''} · ${n} task(s)` + (pw ? (pw.includes('inclus') ? ' · passwords included' : ' · without the passwords') : '') + (pr ? ' · protected file' : '')],
@@ -339,7 +360,7 @@
     [/^Dernier passage : (.*)$/, 'Last run: $1'], [/^Raccourci : (.*)$/, (m, k) => 'Shortcut: ' + k.replace('Échap', 'Esc')], [/^· À copier : (.*)$/, '· To copy: $1'],
     [/^(\d+) en cours · (\d+)$/, '$1 running · $2'], [/^(\d+) % · terminé$/, '$1 % · done'], [/^(\d+) à faire$/, '$1 to do'],
     [/^(\d+) action\(s\) à effectuer · (\d+) %$/, '$1 action(s) to perform · $2 %'], [/^= (\d+) identique\(s\)$/, '= $1 identical'],
-    [/^(\d+)\/(\d+) actions · (.*) · écoulé (.*?) · reste (.*?) · (.*)$/, (m, a, b, c, d, e, f) => `${a}/${b} actions · ${c} · elapsed ${d} · remaining ${e.replace('calcul…', 'computing…')} · ${f}`],
+    [/^(\d+)\/(\d+) actions · (.*) · écoulé (.*?) · reste (.*?) · (.*)$/, (m, a, b, c, d, e, f) => `${a}/${b} actions · ${c} · elapsed ${d} · remaining ${e.replace('calcul…', 'computing…')} · ${trText(f)}`],
     [/^(.*) · Raccourci : (.*)$/, (m, a, k) => `${tr(a)} · Shortcut: ${k.replace('Échap', 'Esc')}`],
     [/^(.*) — cliquer pour changer : → droite, ← gauche, = rien$/, (m, a) => `${tr(a)} — click to change: → right, ← left, = nothing`],
     [/^(.*) — cliquer pour n'afficher que ces éléments$/, (m, a) => `${({ 'vers la droite': 'to the right', 'vers la gauche': 'to the left', suppressions: 'deletions', conflits: 'conflicts', erreurs: 'errors', inchangés: 'unchanged', annulés: 'canceled' })[a] || a} — click to show only these items`],
@@ -441,6 +462,7 @@
     [/(\d+) arrondie\(s\) par le disque \(FAT32 : 2 s près\)/, '$1 rounded by the disk (FAT32: precise to 2 s)'],
     [/: annulé$/, ': canceled'],
     [/À jour, rien à faire/, 'Up to date, nothing to do'], [/\bAnnulé : /, 'Canceled: '], [/: Annulé$/, ': Canceled'], [/^Annulé$/, 'Canceled'],
+    [/\(moy\. /g, '(avg. '], [/(\d+),(\d) fichier\(s\)\/s/, '$1.$2 file(s)/s'], [/ fichier\(s\)\/s/, ' file(s)/s'],
     [/Lecture du côté (gauche|droit)…/, (m, c) => `Reading the ${SIDE[c]} side…`], [/(\d+) éléments\b/, '$1 items'],
   ];
   function trText(s) { let r = s; for (const [rx, rep] of LOGW) r = r.replace(rx, rep); return r; }
@@ -460,6 +482,7 @@
     if (r === undefined) {
       r = D[t] ?? null;
       if (r === null) for (const [rx, rep] of P) if (rx.test(t)) { r = t.replace(rx, rep); break; }
+      if (r === null) { const x = trText(t); if (x !== t) r = x; } // messages du moteur (erreurs…)
       if (cache.size > 5000) cache.clear();
       cache.set(t, r);
     }

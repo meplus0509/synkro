@@ -23,8 +23,30 @@ const UpdateRepo = "meplus0509/synkro"
 // UpdatePage : page de téléchargement affichée dans « À propos ».
 const UpdatePage = "https://github.com/" + UpdateRepo + "/releases/latest"
 
-// RunInstaller lance l'installateur téléchargé puis ferme Synkro (Windows, fenêtre).
-var RunInstaller func(path string) error
+// RunInstaller lance l'installateur téléchargé avec ses paramètres puis ferme
+// Synkro (Windows, fenêtre).
+var RunInstaller func(path, args string) error
+
+// installerArgs : mise à jour automatique dans le dossier de Synkro (/UPDATE :
+// sans questions, l'installateur attend la fermeture de Synkro puis le rouvre).
+// /D= doit être le dernier paramètre, sans guillemets.
+func installerArgs(lang string) (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if e, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = e
+	}
+	a := "/UPDATE"
+	if isPortable() {
+		a += " /PORTABLE"
+	}
+	if lang == "en" {
+		a += " /EN"
+	}
+	return a + " /D=" + filepath.Dir(exe), nil
+}
 
 // UpdateInfo : résultat d'une vérification.
 type UpdateInfo struct {
@@ -217,7 +239,7 @@ func (s *Server) routesUpdate(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]any{"current": u.Current, "latest": u.Latest, "newer": u.Newer, "page": u.Page,
 			"notes": u.Notes, "published": u.Published, "asset": u.Asset, "assetSize": u.AssetSize,
-			"canInstall": RunInstaller != nil && u.Asset != "" && !isPortable(), "portable": isPortable()})
+			"canInstall": RunInstaller != nil && u.AssetURL != "", "portable": isPortable()})
 	})
 	// page de téléchargement, dans le navigateur par défaut
 	mux.HandleFunc("POST /api/update/open-page", func(w http.ResponseWriter, r *http.Request) {
@@ -230,10 +252,6 @@ func (s *Server) routesUpdate(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/update/install", func(w http.ResponseWriter, r *http.Request) {
 		if RunInstaller == nil {
 			writeErr(w, 400, "installation automatique : Windows seulement, dans la fenêtre Synkro")
-			return
-		}
-		if isPortable() {
-			writeErr(w, 400, "version portable : téléchargez la nouvelle version depuis la page GitHub")
 			return
 		}
 		for _, j := range s.Store.List() {
@@ -257,8 +275,13 @@ func (s *Server) routesUpdate(mux *http.ServeMux) {
 			writeErr(w, 502, err.Error())
 			return
 		}
-		log.Printf("mise à jour : %s téléchargé, lancement de l'installateur", path)
-		if err := RunInstaller(path); err != nil {
+		args, err := installerArgs(s.Store.Settings()["lang"])
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		log.Printf("mise à jour : %s téléchargé, lancement de l'installateur (%s)", path, args)
+		if err := RunInstaller(path, args); err != nil {
 			writeErr(w, 500, "lancement de l'installateur impossible : "+err.Error())
 			return
 		}

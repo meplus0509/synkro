@@ -37,12 +37,14 @@ installer/               script de l'installateur (NSIS)
 - Liste des tâches chiffrée au repos (`data.db`, AES-256-GCM ; clé dans `settings.json`).
 - Journal de chaque tâche (normal, détaillé ou désactivé, réglé dans la tâche) et journal général `synkrod.log` (désactivé par défaut, trois niveaux de détail), avec un résumé d'avancement chaque minute pendant les passages longs.
 - **Rotation des journaux** : nouveau fichier au-delà d'une taille ou tous les N jours, anciens fichiers limités en nombre (Options).
-- **Export / import de la configuration** (une tâche, un groupe ou tout), mots de passe SFTP inclus seulement si on le demande.
+- **Export / import de la configuration** (une tâche, un groupe ou tout), mots de passe SFTP inclus seulement si on le demande, et alors dans un fichier obligatoirement protégé par un mot de passe (chiffré) ; protection facultative sinon.
 - **Lancement à l'ouverture de session Windows** (Options), fenêtre réduite.
 - Options en onglets (Général, Fenêtre, Fichiers verrouillés, Journal, Configuration, Clavier, À propos).
-- **Mises à jour** : Synkro cherche une nouvelle version sur GitHub (chaque semaine, chaque mois ou jamais), puis la télécharge et l'installe si on le demande. La version portable ouvre la page de téléchargement.
+- **Mises à jour** : Synkro cherche une nouvelle version sur GitHub (chaque semaine, chaque mois ou jamais), puis la télécharge et l'installe si on le demande : Synkro se ferme, la mise à jour se fait sans question et Synkro se rouvre (version portable comprise).
 - « Tout annuler » une série de tâches avec confirmation ; chaque fenêtre qui s'ouvre fait passer Synkro au premier plan.
 - **Restauration** d'une sauvegarde (droite → gauche) en deux temps : analyse avec les éléments à écarter, puis restauration ; rien n'est supprimé à gauche. Proposée d'elle-même quand la source d'un miroir est vide ou que le dossier de gauche a disparu ; pastilles dédiées (vert foncé OK, violet annulée, framboise erreur).
+- **Activer / désactiver une tâche** (clic droit) : une tâche désactivée est grisée et n'est plus lancée, ni à la main ni automatiquement.
+- **Pastilles** : jaune après une analyse s'il reste quelque chose à faire, verte si tout est à jour, blanche après Effacer, grise pour une tâche désactivée. F9 : restaurer.
 - **Comparaison par empreinte** (SHA-256) des fichiers de même taille et même date, en option.
 - Création du dossier de droite s'il n'existe pas ; « Nouveau dossier » et renommage (F2) dans la fenêtre Parcourir.
 - Pas de mise en veille pendant une analyse ou une synchronisation.
@@ -74,10 +76,10 @@ Prérequis : [NSIS](https://nsis.sourceforge.io/) 3. Copier `Synkro.exe` dans `i
 
 ```powershell
 cd installer
-makensis -DVERSION=0.1.3 -DEXE=Synkro.exe synkro.nsi
+makensis -DVERSION=0.1.4 -DEXE=Synkro.exe synkro.nsi
 ```
 
-Résultat : `SynkroSetup-0.1.3.exe`. L'installateur propose le mode installé (`C:\Program Files\Synkro`, avec autorisation administrateur) ou portable (`Bureau\Synkro`), détecte une installation existante pour la mettre à jour, et s'inscrit dans Paramètres › Applications pour la désinstallation.
+Résultat : `SynkroSetup-0.1.4.exe`. L'installateur propose le mode installé (`C:\Program Files\Synkro`, avec autorisation administrateur) ou portable (`Bureau\Synkro`), détecte une installation existante pour la mettre à jour, et s'inscrit dans Paramètres › Applications pour la désinstallation.
 
 ## Tests
 

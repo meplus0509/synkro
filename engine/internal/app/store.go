@@ -113,6 +113,8 @@ type Job struct {
 	// CreateRight : créer le dossier de droite s'il n'existe pas (le disque, la
 	// clé ou le serveur doit être là)
 	CreateRight bool `json:"createRight,omitempty"`
+	// Disabled : tâche désactivée (grisée, jamais lancée, ni à la main ni automatiquement)
+	Disabled bool `json:"disabled,omitempty"`
 }
 
 // Store gère le dossier de données : data.db (jobs, chiffré), settings.json
@@ -166,8 +168,12 @@ func OpenStore(dir string) (*Store, error) {
 		}
 	}
 	s := &Store{Dir: dir}
-	if _, err := os.Stat(s.settingsPath()); errors.Is(err, os.ErrNotExist) {
-		s.FirstRun = true // loadKey va créer settings.json
+	// tout premier lancement : pas encore de clé (settings.json absent, ou créé
+	// par l'installateur avec la seule langue choisie) ; loadKey va la créer
+	if s.readSettings()[settingsKey] == "" {
+		if _, err := os.Stat(filepath.Join(dir, "secret.key")); errors.Is(err, os.ErrNotExist) {
+			s.FirstRun = true
+		}
 	}
 	k, err := s.loadKey()
 	if err != nil {
@@ -252,10 +258,6 @@ func OpenStore(dir string) (*Store, error) {
 	// états des jobs encore en clair (anciennes versions) : chiffrés maintenant,
 	// avant toute synchro (sinon une conversion tardive écraserait un état neuf)
 	s.encryptOldStates()
-	// tout premier lancement après une installation en anglais : interface en anglais
-	if s.FirstRun && installLang() == "en" {
-		s.SetSettings(map[string]string{"lang": "en"})
-	}
 	return s, nil
 }
 
@@ -529,7 +531,8 @@ func (s *Store) Save(in Job) (Job, error) {
 	}
 	if existing != nil {
 		in.LastRun, in.LastResult = existing.LastRun, existing.LastResult
-		in.Groups = existing.Groups // les groupes se changent par le menu, pas le formulaire
+		in.Groups = existing.Groups     // les groupes se changent par le menu, pas le formulaire
+		in.Disabled = existing.Disabled // se change par le menu (Activer / Désactiver)
 		// changer les dossiers invalide l'état mémorisé
 		if sideKey(existing.Left) != sideKey(in.Left) || sideKey(existing.Right) != sideKey(in.Right) {
 			s.removeState(in.ID)
@@ -567,6 +570,15 @@ func (s *Store) Delete(id string) error {
 }
 
 // update applique une modification sur le job stocké (résultat, empreinte d'hôte…).
+// SetDisabled active ou désactive une tâche.
+func (s *Store) SetDisabled(id string, off bool) error {
+	if _, err := s.Get(id); err != nil {
+		return err
+	}
+	s.update(id, func(j *Job) { j.Disabled = off })
+	return nil
+}
+
 func (s *Store) update(id string, fn func(j *Job)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1055,16 +1067,3 @@ func (s *Store) Setting(k, def string) string {
 	return def
 }
 
-// installLang : langue choisie dans l'installateur (fichier synkro-lang.txt
-// posé à côté de Synkro.exe), "" si aucun.
-func installLang() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	b, err := os.ReadFile(filepath.Join(filepath.Dir(exe), "synkro-lang.txt"))
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
-}

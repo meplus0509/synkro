@@ -26,11 +26,13 @@ type Status struct {
 	Progress  syncer.Progress `json:"progress"`
 	StartedAt time.Time       `json:"startedAt"`
 	Summary   *Summary        `json:"summary,omitempty"`
-	Paused    bool            `json:"paused,omitempty"`    // synchro en pause
-	SpeedKBps *int            `json:"speedKBps,omitempty"` // limite de vitesse de la synchro en cours (0 = illimitée)
-	Scan      *ScanProgress   `json:"scan,omitempty"`      // lecture des deux côtés en cours
-	Fix       *FixProgress    `json:"fix,omitempty"`       // correction des dates en cours
-	Locked    *LockedPrompt   `json:"locked,omitempty"`    // fichier verrouillé : en attente du choix
+	Paused    bool            `json:"paused,omitempty"` // synchro en pause
+	// Cleared : liste effacée (« Effacer ») : pastille blanche jusqu'au passage suivant
+	Cleared   bool          `json:"cleared,omitempty"`
+	SpeedKBps *int          `json:"speedKBps,omitempty"` // limite de vitesse de la synchro en cours (0 = illimitée)
+	Scan      *ScanProgress `json:"scan,omitempty"`      // lecture des deux côtés en cours
+	Fix       *FixProgress  `json:"fix,omitempty"`       // correction des dates en cours
+	Locked    *LockedPrompt `json:"locked,omitempty"`    // fichier verrouillé : en attente du choix
 	// Restore : "preview" = la liste affichée est l'analyse d'une restauration
 	// (on choisit ce qu'on restaure) ; "run" = restauration en cours ou finie
 	Restore string `json:"restore,omitempty"`
@@ -311,7 +313,8 @@ func (r *Runner) Clear(id string) error {
 	}
 	r.setAnalyzed(id, nil)
 	r.setOverrides(id, nil)
-	r.set(id, func(jr *jobRun) { *jr = jobRun{status: Status{State: "idle"}} })
+	// pastille blanche jusqu'à la prochaine analyse ou synchro (le dernier résultat est gardé)
+	r.set(id, func(jr *jobRun) { *jr = jobRun{status: Status{State: "idle", Cleared: true}} })
 	return nil
 }
 
@@ -693,10 +696,15 @@ type Conflict struct {
 	Default string `json:"default"`
 }
 
+var errDisabled = errors.New("tâche désactivée : activez-la d'abord (clic droit › Activer la tâche)")
+
 func (r *Runner) start(id string, doSync, interactive bool, choices map[string]string, fromQueue bool) error {
 	job, err := r.store.Get(id)
 	if err != nil {
 		return err
+	}
+	if job.Disabled {
+		return errDisabled
 	}
 	if r.Busy(job.ID) && !(fromQueue && r.Status(job.ID).State == "queued") {
 		return errors.New("ce job est déjà en cours ou en file d'attente")
@@ -1439,7 +1447,7 @@ func (r *Runner) setupShadows(job Job, left, right vfs.FS, doSync bool) {
 func (r *Runner) StartLogoff() int {
 	n := 0
 	for _, j := range r.store.List() {
-		if j.OnLogoff && !r.Busy(j.ID) {
+		if j.OnLogoff && !j.Disabled && !r.Busy(j.ID) {
 			r.store.AppendLog(j.ID, "Fermeture de session : synchronisation automatique")
 			if r.StartAuto(j.ID) == nil {
 				n++
@@ -1470,7 +1478,7 @@ func (r *Runner) WaitIdle(d time.Duration) {
 // startOnLaunch : tâches à lancer au démarrage de Synkro.
 func (r *Runner) startOnLaunch() {
 	for _, j := range r.store.List() {
-		if j.OnStart && !r.Busy(j.ID) {
+		if j.OnStart && !j.Disabled && !r.Busy(j.ID) {
 			r.store.AppendLog(j.ID, "Démarrage de Synkro : synchronisation automatique")
 			r.StartAuto(j.ID)
 		}

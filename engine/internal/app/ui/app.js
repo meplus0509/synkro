@@ -396,7 +396,7 @@ function taskLi(j, gname) {
     const rank = checked.has(j.id) ? [...checked].indexOf(j.id) + 1 : 0;
     return h('li', {
       'data-id': j.id,
-      class: (j.id === selected && groupView === null ? 'sel ' : '') + (checked.has(j.id) ? 'checked ' : '') + (running ? 'running ' : '') + (pending ? 'pending' : ''),
+      class: (j.id === selected && groupView === null ? 'sel ' : '') + (checked.has(j.id) ? 'checked ' : '') + (running ? 'running ' : '') + (pending ? 'pending ' : '') + (j.disabled ? 'disabled' : ''),
       draggable: 'true', title: 'Double-clic : modifier la tâche · glisser pour changer l\'ordre',
       ondblclick: e => {
         if (e.target.closest('input')) return;
@@ -466,8 +466,13 @@ function groupHead(key, label, list) {
 // (une analyse ne l'efface pas : « 1 erreur(s) » reste rouge jusqu'à la synchro suivante)
 function jobDot(j) {
   const st = j.status.state, r = j.lastResult || '';
+  if (j.disabled) return 'disabled'; // tâche désactivée : grise
+  if (j.status.cleared) return 'clear'; // « Effacer » : blanche jusqu'à la prochaine analyse ou synchro
   if (st === 'analyzing' || st === 'syncing') return 'run';
   if (st === 'conflicts' || st === 'waiting' || st === 'queued') return 'wait';
+  // analyse faite, synchro pas lancée : jaune s'il y a quelque chose à faire, sinon verte
+  const sm = j.status.summary;
+  if (st === 'done' && sm && !sm.synced) return (sm.toRight || 0) + (sm.toLeft || 0) + (sm.delLeft || 0) + (sm.delRight || 0) + (sm.conflicts || 0) > 0 ? 'analyzed' : 'ok';
   // dernier passage = restauration : pastille violette (OK), framboise (erreur) ou mauve (annulée)
   const rk = restoreKind(r);
   if (rk && (st !== 'error' || j.status.restore === 'run')) return rk;
@@ -569,6 +574,12 @@ $('#sel-run').onclick = async () => {
 
 // ---- menu du clic droit
 // gname : groupe dans lequel on a cliqué (null = « Tout »)
+// activer / désactiver une tâche (désactivée : grisée, jamais lancée)
+async function setJobEnabled(j, on) {
+  try { await api('POST', `/api/jobs/${j.id}/enable`, { enabled: on }); toast(on ? `Tâche activée : ${j.name}` : `Tâche désactivée : ${j.name}`); }
+  catch (e) { alertBox(e.message); }
+  refresh();
+}
 function showJobMenu(j, x, y, gname = null) {
   const m = $('#ctx-menu');
   const busy = isBusy(j);
@@ -576,9 +587,9 @@ function showJobMenu(j, x, y, gname = null) {
     onclick: () => { hideMenu(); fn(); } }, label);
   m.replaceChildren(...[
     h('div', { class: 'ctx-title' }, j.name),
-    item('Analyser', () => act('analyze'), { disabled: busy }),
-    item(!busy && j.status.restore === 'preview' ? '♻ Restaurer' : 'Synchroniser', () => $('#btn-sync').onclick(), { disabled: busy }),
-    j.options.mode !== 'two-way' ? item('♻ Restaurer…', () => restoreJob(j), { disabled: busy }) : null,
+    item('Analyser', () => act('analyze'), { disabled: busy || j.disabled }),
+    item(!busy && j.status.restore === 'preview' ? '♻ Restaurer' : 'Synchroniser', () => $('#btn-sync').onclick(), { disabled: busy || j.disabled }),
+    j.options.mode !== 'two-way' ? item('♻ Restaurer…', () => restoreJob(j), { disabled: busy || j.disabled }) : null,
     busy ? item(j.status.state === 'queued' ? 'Retirer de la file d\'attente' : 'Annuler', () => act('cancel')) : null,
     h('hr'),
     item('Modifier…', () => openForm(j), { disabled: busy }),
@@ -586,6 +597,7 @@ function showJobMenu(j, x, y, gname = null) {
     item('Exporter…', () => exportConfig([j.id], `la tâche « ${j.name} »`)),
     h('hr'),
     item('Planifier…', () => openPlans('job', j.id, j.name)),
+    item(j.disabled ? '✓ Activer la tâche' : '⊘ Désactiver la tâche', () => setJobEnabled(j, j.disabled), { disabled: busy && !j.disabled }),
     h('hr'),
     groups.some(g => !inGroup(j, g)) ? h('div', { class: 'ctx-sub' }, 'Ajouter au groupe :') : null,
     ...groups.filter(g => !inGroup(j, g)).map(g => item('   📁 ' + g, () => groupOp(j.id, 'add', g))),
@@ -1135,7 +1147,7 @@ async function renderJob(force) {
     ['syncing', 'analyzing'].includes(st.state) ? h('span', { class: 'live-badge' }, st.state === 'syncing' ? (st.restore === 'run' ? '♻ Restauration en cours (droite → gauche)' : 'Synchronisation en cours') : st.restore === 'preview' ? 'Analyse de la restauration' : 'Analyse en cours') :
     ['queued', 'waiting'].includes(st.state) ? h('span', { class: 'live-badge wait' }, st.state === 'queued' ? 'En file d\'attente' : 'En attente') : '');
   renderSides(j);
-  $('#job-meta').title = $('#job-meta').textContent = `${MODES[j.options.mode][1]} · dernier passage : ${fmtDate(j.lastRun)}${j.lastResult ? ' (' + j.lastResult + ')' : ''}` +
+  $('#job-meta').title = $('#job-meta').textContent = (j.disabled ? '⊘ Tâche désactivée (clic droit › Activer la tâche) · ' : '') + `${MODES[j.options.mode][1]} · dernier passage : ${fmtDate(j.lastRun)}${j.lastResult ? ' (' + j.lastResult + ')' : ''}` +
     autoLabel(j);
 
   const busy = isBusy(j);
@@ -1143,9 +1155,9 @@ async function renderJob(force) {
   const nfix = !busy && j.options.mode !== 'two-way' && datesDismissed[j.id] !== String(st.startedAt) && st.summary && st.summary.datesToFix || 0;
   $('#dates-bar').hidden = !nfix;
   if (nfix) $('#dates-text').textContent = `⏱ ${nfix.toLocaleString('fr-FR')} fichier(s) identique(s) ont une date décalée de 1 ou 2 s par rapport à la gauche.`;
-  $('#btn-analyze').disabled = busy; $('#btn-sync').disabled = busy; $('#btn-clear').disabled = busy;
+  $('#btn-analyze').disabled = busy || j.disabled; $('#btn-sync').disabled = busy || j.disabled; $('#btn-clear').disabled = busy;
   // pendant l'aperçu d'une restauration, le bouton principal devient « ♻ Restaurer »
-  $('#btn-restore').hidden = j.options.mode === 'two-way' || (!busy && st.restore === 'preview'); $('#btn-restore').disabled = busy;
+  $('#btn-restore').hidden = j.options.mode === 'two-way' || (!busy && st.restore === 'preview'); $('#btn-restore').disabled = busy || j.disabled;
   $('#btn-cancel').hidden = !busy;
   $('#btn-pause').hidden = st.state !== 'syncing';
   // vitesse de la synchro en cours (le menu n'est pas touché pendant qu'on s'en sert)
@@ -3120,7 +3132,12 @@ showOptTab(0);
 const UPDATE_PAGE = 'https://github.com/meplus0509/synkro/releases/latest';
 $('#about-site').textContent = UPDATE_PAGE.replace(/^https:\/\//, '');
 $('#about-site').href = UPDATE_PAGE;
-$('#about-site').onclick = e => { e.preventDefault(); openUpdatePage(); };
+// le lien : nouvelle version → téléchargement et installation automatiques ; sinon la page
+$('#about-site').onclick = async e => {
+  e.preventDefault();
+  let u = null; try { u = await api('GET', '/api/update/check'); } catch { }
+  if (u && u.newer && u.canInstall) offerUpdate(u); else openUpdatePage();
+};
 function openUpdatePage() {
   if (sysInfo.window) api('POST', '/api/update/open-page').catch(e => toast(e.message));
   else window.open(UPDATE_PAGE, '_blank', 'noopener');
@@ -3147,15 +3164,14 @@ async function offerUpdate(u) {
   const notes = u.notes ? '\n\nNouveautés :\n' + (u.notes.length > 600 ? u.notes.slice(0, 600) + '…' : u.notes) : '';
   const head = `La version ${u.latest} de Synkro est disponible (installée : ${u.current}).${notes}`;
   if (u.canInstall) {
-    const yes = await askChoice(`${head}\n\nLa télécharger et l'installer maintenant ? Synkro se fermera pendant l'installation (Windows demandera l'autorisation).`,
+    const yes = await askChoice(`${head}\n\nLa télécharger et l'installer maintenant ? Le fichier d'installation est téléchargé, puis Synkro se ferme, la mise à jour se fait toute seule et Synkro se rouvre.`,
       { title: 'Nouvelle version', ok: 'Télécharger et installer', no: 'Plus tard' });
     if (!yes) return;
     toast('Téléchargement de la nouvelle version…');
     try { await api('POST', '/api/update/install'); toast('Installation lancée : Synkro va se fermer.'); }
     catch (e) { await askConfirm('La mise à jour n\'a pas pu être installée : ' + e.message + '\n\nOuvrir la page de téléchargement ?', { title: 'Mise à jour', ok: 'Ouvrir la page' }) && openUpdatePage(); }
   } else {
-    const why = u.portable ? '\n\nVersion portable : téléchargez la nouvelle version, puis remplacez Synkro.exe.' : '';
-    const yes = await askChoice(`${head}${why}\n\nOuvrir la page de téléchargement ?`,
+    const yes = await askChoice(`${head}\n\nOuvrir la page de téléchargement ?`,
       { title: 'Nouvelle version', ok: 'Ouvrir la page de téléchargement', no: 'Plus tard' });
     if (yes) openUpdatePage();
   }
@@ -3309,7 +3325,7 @@ function showKeys() { if (!$('#dlg-keys').open) $('#dlg-keys').showModal(); }
 $('#keys-close').onclick = () => $('#dlg-keys').close();
 $('#opt-keys').onclick = () => { $('#dlg-options').close(); showKeys(); };
 // raccourci affiché à côté du bouton (::after, garde son texte même s'il change)
-const KEY_TIPS = { 'btn-analyze': 'F5', 'btn-sync': 'F6', 'btn-pause': 'F8', 'btn-cancel': 'Échap',
+const KEY_TIPS = { 'btn-analyze': 'F5', 'btn-sync': 'F6', 'btn-pause': 'F8', 'btn-restore': 'F9', 'btn-cancel': 'Échap',
   'expand-all': 'Ctrl +', 'collapse-all': 'Ctrl -', 'show-same': 'Ctrl U', 'btn-new': 'Ctrl N', 'btn-new-group': 'Ctrl G', 'btn-options': 'Ctrl ,' };
 for (const [id, k] of Object.entries(KEY_TIPS)) {
   const el = document.getElementById(id);
@@ -3330,7 +3346,7 @@ document.addEventListener('keydown', e => {
   const anyDialog = $$('dialog').some(d => d.open);
   if (k === 'F1' || (k === '?' && !typing && !anyDialog)) { e.preventDefault(); showKeys(); return; }
   // touches du navigateur à neutraliser (F5 recharge la page, Ctrl+F ouvre sa recherche…)
-  if (['F5', 'F6', 'F8', 'F2'].includes(k) || (ctrl && ['r', 'f', 'j', 'u', 'n', 'g', ','].includes(k.toLowerCase()))) e.preventDefault();
+  if (['F5', 'F6', 'F8', 'F9', 'F2'].includes(k) || (ctrl && ['r', 'f', 'j', 'u', 'n', 'g', ','].includes(k.toLowerCase()))) e.preventDefault();
   if (anyDialog) {
     // fenêtre ouverte : Ctrl+S ou Ctrl+Entrée = son bouton principal (Enregistrer, Valider…)
     const dlg = $$('dialog').filter(d => d.open).pop();
@@ -3348,6 +3364,8 @@ document.addEventListener('keydown', e => {
   if (k === 'F5' || (ctrl && k.toLowerCase() === 'r')) return clickIf('btn-analyze');
   if (k === 'F6' || (ctrl && k === 'Enter')) { e.preventDefault(); return clickIf('btn-sync'); }
   if (k === 'F8') return clickIf('btn-pause');
+  // F9 : restaurer (aperçu), puis, l'aperçu affiché, lancer la restauration
+  if (k === 'F9') return j.status && j.status.restore === 'preview' ? clickIf('btn-sync') : clickIf('btn-restore');
   if (k === 'F2') return editSelected({ target: document.body });
   // la même touche Échap fermerait aussitôt la fenêtre de confirmation : on l'ouvre juste après
   if (k === 'Escape' && !typing && isBusy(j)) { e.preventDefault(); setTimeout(() => clickIf('btn-cancel'), 0); return; }
@@ -3431,17 +3449,16 @@ async function exportConfig(ids, what) {
   if (list.some(hasSecret)) {
     passwords = await askPasswords(what);
     if (passwords === null) return;
-    if (passwords) { // mots de passe dans le fichier : le chiffrer ?
-      protect = await askFilePassword(true);
-      if (protect === null) return;
-    }
   }
+  // identifiants dans le fichier : mot de passe obligatoire ; sinon, au choix
+  protect = await askFilePassword(passwords ? 'required' : 'optional');
+  if (protect === null) return;
   const dir = await browseFolder(lsGet('synkro-export-dir') || '', null, 'Enregistrer le fichier dans…');
   if (!dir) return;
   try {
     const r = await api('POST', '/api/export', { ids, passwords, dir, protect });
     lsSet('synkro-export-dir', dir);
-    const pw = !list.some(hasSecret) ? '' : !passwords ? ', sans les mots de passe' : r.encrypted ? ', mots de passe compris, fichier protégé par mot de passe' : ', mots de passe compris (fichier non protégé)';
+    const pw = (passwords ? ', mots de passe compris' : list.some(hasSecret) ? ', sans les mots de passe' : '') + (r.encrypted ? ', fichier protégé par mot de passe' : '');
     await infoBox(`${r.jobs} tâche(s) exportée(s)${pw}.\n\nFichier : ${r.path}`, 'Export terminé');
   } catch (e) { toast(e.message); }
 }
@@ -3578,14 +3595,17 @@ function checkLocked() {
 }
 
 // mot de passe d'un fichier exporté : à choisir (export, avec confirmation) ou à saisir (import)
-function askFilePassword(creating) {
+function askFilePassword(mode) {
+  const creating = mode === 'required' || mode === 'optional';
   const d = $('#dlg-protect'), pw = $('#protect-pw'), pw2 = $('#protect-pw2'), msg = $('#protect-msg');
-  $('#protect-title').textContent = creating ? 'Protéger le fichier ?' : 'Fichier protégé';
-  $('#protect-text').textContent = creating
-    ? 'Le fichier contiendra les mots de passe SFTP. Vous pouvez le chiffrer avec un mot de passe : il faudra le saisir pour l\'importer. Sans lui, le fichier ne peut pas être ouvert : notez-le bien.'
+  $('#protect-title').textContent = mode === 'required' ? 'Mot de passe du fichier' : creating ? 'Protéger le fichier ?' : 'Fichier protégé';
+  $('#protect-text').textContent = mode === 'required'
+    ? 'Le fichier contiendra les identifiants (mots de passe SFTP) : il est obligatoirement chiffré avec un mot de passe, à saisir pour l\'importer. Sans lui, le fichier ne peut pas être ouvert : notez-le bien.'
+    : creating
+    ? 'Vous pouvez protéger le fichier par un mot de passe (facultatif) : il faudra le saisir pour l\'importer. Sans lui, le fichier ne peut pas être ouvert : notez-le bien.'
     : 'Ce fichier est protégé par un mot de passe : saisissez-le pour l\'importer.';
   $('#protect-pw2-line').hidden = !creating;
-  $('#protect-none').hidden = !creating;
+  $('#protect-none').hidden = mode !== 'optional';
   $('#protect-ok').textContent = creating ? 'Protéger' : 'Ouvrir';
   pw.value = pw2.value = ''; msg.textContent = '';
   return new Promise(resolve => {

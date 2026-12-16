@@ -149,6 +149,26 @@ func (s *Server) Handler() http.Handler {
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
+	// activer / désactiver une tâche
+	mux.HandleFunc("POST /api/jobs/{id}/enable", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, 400, "requête invalide")
+			return
+		}
+		id := r.PathValue("id")
+		if !body.Enabled && s.Runner.Busy(id) {
+			writeErr(w, 409, "tâche en cours : attendez la fin ou annulez-la pour la désactiver")
+			return
+		}
+		if err := s.Store.SetDisabled(id, !body.Enabled); err != nil {
+			writeErr(w, 404, err.Error())
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /api/jobs/{id}/analyze", func(w http.ResponseWriter, r *http.Request) { s.start(w, r, false) })
 	mux.HandleFunc("POST /api/jobs/{id}/sync", func(w http.ResponseWriter, r *http.Request) { s.start(w, r, true) })
 	// réponse pour un fichier verrouillé (recommencer, ignorer, annuler, administrateur)
@@ -816,6 +836,10 @@ func (s *Server) Handler() http.Handler {
 			writeErr(w, 400, "requête invalide")
 			return
 		}
+		if in.Passwords && in.Protect == "" {
+			writeErr(w, 400, "les mots de passe ne sont exportés que dans un fichier protégé par mot de passe")
+			return
+		}
 		cf, err := s.Store.Export(in.IDs, in.Passwords)
 		if err != nil {
 			writeErr(w, 400, err.Error())
@@ -1003,7 +1027,7 @@ func (s *Server) withSecrets(jobID, side string, ep Endpoint) Endpoint {
 
 // Version de l'application.
 // Version : numéro affiché (peut être fixé à la compilation, -X synkro/internal/app.Version=…).
-var Version = "0.1.3"
+var Version = "0.1.4"
 
 // Build : date de compilation (fixée à la compilation, -X synkro/internal/app.Build=…).
 var Build = "dev"

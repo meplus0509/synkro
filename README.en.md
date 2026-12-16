@@ -39,12 +39,14 @@ installer/               installer script (NSIS)
 - Task list encrypted at rest (`data.db`, AES-256-GCM; key in `settings.json`).
 - Log for each task (normal, detailed or off, set in the task) and general log `synkrod.log` (off by default, three levels of detail), with a progress summary every minute during long runs.
 - **Log rotation**: new file beyond a given size or every N days, number of old files limited (Options).
-- **Configuration export / import** (one task, one group or everything), SFTP passwords included only on request, optionally encrypted with a password.
+- **Configuration export / import** (one task, one group or everything), SFTP passwords included only on request, and then in a file that must be password-protected (encrypted); protection is optional otherwise.
 - **Start when the Windows session opens** (Options), minimized.
 - Options in tabs (General, Window, Locked files, Log, Configuration, Keyboard, About).
-- **Updates**: Synkro looks for a new version on GitHub (every week, every month or never), then downloads and installs it on request. The portable version opens the download page.
+- **Updates**: Synkro looks for a new version on GitHub (every week, every month or never), then downloads and installs it on request: Synkro closes, the update runs without any question and Synkro opens again (portable version included).
 - "Cancel everything" for a series of tasks, with confirmation; every window that opens brings Synkro to the front.
 - **Restore** a backup (right → left) in two steps: analysis with items to leave out, then restore; nothing is deleted on the left. Offered automatically when the source of a mirror is empty or the left folder has disappeared; dedicated dots (dark green OK, purple canceled, raspberry error).
+- **Enable / disable a task** (right-click): a disabled task is greyed out and is no longer run, neither by hand nor automatically.
+- **Dots**: yellow after an analysis if something remains to be done, green if everything is up to date, white after Clear, grey for a disabled task. F9: restore.
 - Optional **hash comparison** (SHA-256) of files with the same size and date.
 - Right folder created if missing; "New folder" and rename (F2) in the Browse window.
 - No sleep during an analysis or a sync.
@@ -76,10 +78,10 @@ Requirements: [NSIS](https://nsis.sourceforge.io/) 3. Copy `Synkro.exe` into `in
 
 ```powershell
 cd installer
-makensis -DVERSION=0.1.3 -DEXE=Synkro.exe synkro.nsi
+makensis -DVERSION=0.1.4 -DEXE=Synkro.exe synkro.nsi
 ```
 
-Result: `SynkroSetup-0.1.3.exe`. The installer offers installed mode (`C:\Program Files\Synkro`, with administrator permission) or portable mode (`Desktop\Synkro`), detects an existing installation to update it, and registers itself in Settings › Apps for uninstalling.
+Result: `SynkroSetup-0.1.4.exe`. The installer offers installed mode (`C:\Program Files\Synkro`, with administrator permission) or portable mode (`Desktop\Synkro`), detects an existing installation to update it, and registers itself in Settings › Apps for uninstalling.
 
 ## Tests
 

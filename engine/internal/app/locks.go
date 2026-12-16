@@ -147,10 +147,21 @@ func (r *Runner) Queue(ids []string) error {
 		if err != nil {
 			return err
 		}
+		if j.Disabled { // tâche désactivée : passée
+			r.store.AppendLog(j.ID, "Tâche désactivée : non lancée avec la série")
+			continue
+		}
 		if r.Busy(j.ID) {
 			return fmt.Errorf("« %s » est déjà en cours ou en file d'attente", j.Name)
 		}
 		jobs = append(jobs, j)
+	}
+	if len(jobs) == 0 {
+		return errors.New("toutes ces tâches sont désactivées")
+	}
+	ids = ids[:0:0]
+	for _, j := range jobs {
+		ids = append(ids, j.ID)
 	}
 	r.mu.Lock()
 	r.queueOrder = append([]string(nil), ids...)

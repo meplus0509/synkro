@@ -5,6 +5,8 @@ package drives
 import (
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Drive est un lecteur monté.
@@ -35,8 +37,30 @@ func (v Volume) String() string {
 	}
 }
 
-// List est remplaçable dans les tests.
-var List = list
+// List est remplaçable dans les tests. La liste est gardée 2 s : la liste des
+// tâches interroge les lecteurs pour chaque côté, et un disque occupé répond
+// lentement (GET /api/jobs jusqu'à 10 s, journaux du 16/12).
+var List = cachedList
+
+var (
+	cacheMu   sync.Mutex
+	cacheAt   time.Time
+	cacheList []Drive
+)
+
+func cachedList() ([]Drive, error) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	if cacheList != nil && time.Since(cacheAt) < 2*time.Second {
+		return cacheList, nil
+	}
+	ds, err := list()
+	if err != nil {
+		return nil, err
+	}
+	cacheList, cacheAt = ds, time.Now()
+	return ds, nil
+}
 
 // Find cherche le lecteur correspondant au volume : d'abord par numéro de série
 // (unique pour chaque clé), sinon par nom de volume.

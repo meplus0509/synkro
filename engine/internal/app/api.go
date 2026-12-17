@@ -1027,7 +1027,7 @@ func (s *Server) withSecrets(jobID, side string, ep Endpoint) Endpoint {
 
 // Version de l'application.
 // Version : numéro affiché (peut être fixé à la compilation, -X synkro/internal/app.Version=…).
-var Version = "0.1.4"
+var Version = "0.1.5"
 
 // Build : date de compilation (fixée à la compilation, -X synkro/internal/app.Build=…).
 var Build = "dev"

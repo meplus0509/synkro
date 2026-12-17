@@ -1143,6 +1143,7 @@ async function renderJob(force) {
   const st = j.status;
   const hd = jobDot(j);
   $('#job-name').replaceChildren(h('span', { class: 'dot head-dot ' + hd, title: j.lastResult ? 'Dernier passage : ' + j.lastResult : '' }), j.name,
+    st.state === 'syncing' && st.stalledMin ? h('span', { class: 'live-badge wait', title: tr('Aucune copie terminée depuis plusieurs minutes : un disque ou une clé ne répond peut-être plus (voir le journal).') }, '⚠ Copies bloquées') :
     st.state === 'syncing' && st.paused ? h('span', { class: 'live-badge wait' }, '⏸ En pause') :
     ['syncing', 'analyzing'].includes(st.state) ? h('span', { class: 'live-badge' }, st.state === 'syncing' ? (st.restore === 'run' ? '♻ Restauration en cours (droite → gauche)' : 'Synchronisation en cours') : st.restore === 'preview' ? 'Analyse de la restauration' : 'Analyse en cours') :
     ['queued', 'waiting'].includes(st.state) ? h('span', { class: 'live-badge wait' }, st.state === 'queued' ? 'En file d\'attente' : 'En attente') : '');
@@ -1299,7 +1300,9 @@ async function renderJob(force) {
       details.marks = await api('GET', `/api/jobs/${j.id}/marks`).catch(() => details.marks);
       // rendu complet (totaux des dossiers…) : toutes les 3 s, moins souvent si la
       // liste est énorme ou la machine lente (jamais plus de 10 % du temps)
-      if (Date.now() - lastFullRender > Math.max(3000, 10 * (lastRenderMs || 0))) { lastFullRender = Date.now(); renderActions(); }
+      // très grande liste : rendu complet au plus toutes les 60 s (il fige l'interface)
+      const big = (details.plan || []).length > 50000 ? 60000 : 0;
+      if (Date.now() - lastFullRender > Math.max(3000, big, 10 * (lastRenderMs || 0))) { lastFullRender = Date.now(); renderActions(); }
       else { lastCurPath = liveCurPath = curRowPath(); renderWindow(true); }
       followCurrent();
     } finally { syncTick = false; }
@@ -3232,7 +3235,11 @@ api('GET', '/api/info').then(i => {
   if (i.warning) alertBox('La liste des jobs n\'a pas pu être lue : ' + i.warning + '. Remettez le settings.json d\'origine à côté pour la récupérer.');
 }).catch(() => {});
 refresh();
+// fenêtre réduite : interrogation toutes les 5 s seulement, sans redessiner la liste
+let hiddenTick = 0;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { hiddenTick = 0; refreshAll(); } });
 setInterval(() => {
+  if (document.hidden && (hiddenTick++ % 5)) return;
   const j = jobs.find(x => x.id === selected);
   const busy = isBusy(j);
   refresh();

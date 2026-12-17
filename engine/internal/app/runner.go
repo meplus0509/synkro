@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ type Status struct {
 	Scan      *ScanProgress `json:"scan,omitempty"`      // lecture des deux côtés en cours
 	Fix       *FixProgress  `json:"fix,omitempty"`       // correction des dates en cours
 	Locked    *LockedPrompt `json:"locked,omitempty"`    // fichier verrouillé : en attente du choix
+	// StalledMin : aucune action terminée depuis ce nombre de minutes (disque qui ne répond plus ?)
+	StalledMin int `json:"stalledMin,omitempty"`
 	// Restore : "preview" = la liste affichée est l'analyse d'une restauration
 	// (on choisit ce qu'on restaure) ; "run" = restauration en cours ou finie
 	Restore string `json:"restore,omitempty"`
@@ -1242,6 +1245,10 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 		gate = jr.gate
 	})
 	job.Options.CoarseDates = job.RightCoarse
+	if job.Options.Parallel == 0 && (job.Left.Type == "usb" || job.Right.Type == "usb") {
+		// clé ou disque USB : 24 écritures simultanées peuvent le figer
+		job.Options.Parallel = usbWorkers
+	}
 	tFix := time.Time{}
 	job.Options.OnFixDates = func(done, n int) { // dernière étape : dates des fichiers identiques
 		if tFix.IsZero() {
@@ -1564,13 +1571,63 @@ func (r *Runner) tick() {
 // pendant une analyse ou une synchronisation longue.
 var SummaryEvery = time.Minute
 
+// usbWorkers : copies simultanées quand un côté est une clé ou un disque USB.
+var usbWorkers = 4
+
+// StallAfter : sans action terminée pendant ce délai, le passage est signalé bloqué.
+var StallAfter = 2 * time.Minute
+
 func (r *Runner) periodicSummary(job Job, t0 time.Time, stop <-chan struct{}) {
 	t := time.NewTicker(SummaryEvery)
 	defer t.Stop()
+	// surveillance du blocage : vérifiée toutes les 15 s
+	w := time.NewTicker(15 * time.Second)
+	defer w.Stop()
+	lastDone, lastMove, stalled := -1, time.Now(), false
 	for {
 		select {
 		case <-stop:
 			return
+		case <-w.C:
+			st := r.Status(job.ID)
+			if st.State != "syncing" || st.Paused || st.Locked != nil || st.Fix != nil || st.Scan != nil {
+				lastMove = time.Now()
+				continue
+			}
+			if st.Progress.DoneActions != lastDone {
+				lastDone, lastMove = st.Progress.DoneActions, time.Now()
+				if stalled {
+					stalled = false
+					r.set(job.ID, func(jr *jobRun) { jr.status.StalledMin = 0 })
+					m := "les copies ont repris"
+					r.store.AppendLog(job.ID, m)
+					log.Printf("job %q : %s", job.Name, m)
+				}
+				continue
+			}
+			if d := time.Since(lastMove); d >= StallAfter {
+				min := int(d.Minutes())
+				r.set(job.ID, func(jr *jobRun) { jr.status.StalledMin = min })
+				if !stalled {
+					stalled = true
+					var files []string
+					for p := range st.Progress.Active {
+						files = append(files, p)
+					}
+					sort.Strings(files)
+					if len(files) == 0 && st.Progress.Current != "" {
+						files = []string{st.Progress.Current}
+					}
+					if len(files) > 5 {
+						files = append(files[:5], fmt.Sprintf("… (%d en tout)", len(st.Progress.Active)))
+					}
+					m := fmt.Sprintf("[blocage] aucune action terminée depuis %v : un disque ou une clé ne répond peut-être plus. Fichiers en cours : %s",
+						d.Round(time.Second), strings.Join(files, " | "))
+					r.store.AppendLog(job.ID, m)
+					log.Printf("job %q : %s", job.Name, m)
+				}
+			}
+			continue
 		case <-t.C:
 		}
 		if m := progressLine(r.Status(job.ID), time.Since(t0)); m != "" {

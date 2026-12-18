@@ -103,6 +103,8 @@ type Options struct {
 	KeepDates bool `json:"keepDates,omitempty"`
 	// OnFixDates : avancement de la correction des dates pendant une synchro
 	OnFixDates func(done, total int) `json:"-"`
+	// OnHalt : la synchro s'arrête d'elle-même (disque qui ne répond plus) ; raison en clair
+	OnHalt func(reason string) `json:"-"`
 	// CoarseDates : le disque de droite n'enregistre les dates qu'à 2 s près
 	CoarseDates bool `json:"-"`
 	// CompareHash : les fichiers de même taille et de même date sont aussi

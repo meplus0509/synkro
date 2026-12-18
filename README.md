@@ -48,7 +48,7 @@ installer/               script de l'installateur (NSIS)
 - **Comparaison par empreinte** (SHA-256) des fichiers de même taille et même date, en option.
 - Création du dossier de droite s'il n'existe pas ; « Nouveau dossier » et renommage (F2) dans la fenêtre Parcourir.
 - Pas de mise en veille pendant une analyse ou une synchronisation ; pas de ralentissement quand la fenêtre est réduite.
-- Clé ou disque USB : 4 copies simultanées (au lieu de 24) ; copies arrêtées depuis 2 minutes → « ⚠ Copies bloquées » et ligne [blocage] dans le journal.
+- Clé ou disque USB : 4 copies simultanées (au lieu de 24) ; copies arrêtées depuis 2 minutes → « ⚠ Copies bloquées » et ligne [blocage] dans le journal ; 30 erreurs « disque qui ne répond plus » à la suite → la synchro s'arrête d'elle-même.
 - Bouton **Effacer** (vide l'écran) et navigation au clavier dans la liste des fichiers (↑ ↓ ← →).
 - Installateur bilingue (français / anglais).
 
@@ -77,10 +77,10 @@ Prérequis : [NSIS](https://nsis.sourceforge.io/) 3. Copier `Synkro.exe` dans `i
 
 ```powershell
 cd installer
-makensis -DVERSION=0.1.5 -DEXE=Synkro.exe synkro.nsi
+makensis -DVERSION=0.1.6 -DEXE=Synkro.exe synkro.nsi
 ```
 
-Résultat : `SynkroSetup-0.1.5.exe`. L'installateur propose le mode installé (`C:\Program Files\Synkro`, avec autorisation administrateur) ou portable (`Bureau\Synkro`), détecte une installation existante pour la mettre à jour, et s'inscrit dans Paramètres › Applications pour la désinstallation.
+Résultat : `SynkroSetup-0.1.6.exe`. L'installateur propose le mode installé (`C:\Program Files\Synkro`, avec autorisation administrateur) ou portable (`Bureau\Synkro`), détecte une installation existante pour la mettre à jour, et s'inscrit dans Paramètres › Applications pour la désinstallation.
 
 ## Tests
 

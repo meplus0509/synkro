@@ -1143,7 +1143,7 @@ async function renderJob(force) {
   const st = j.status;
   const hd = jobDot(j);
   $('#job-name').replaceChildren(h('span', { class: 'dot head-dot ' + hd, title: j.lastResult ? 'Dernier passage : ' + j.lastResult : '' }), j.name,
-    st.state === 'syncing' && st.stalledMin ? h('span', { class: 'live-badge wait', title: tr('Aucune copie terminée depuis plusieurs minutes : un disque ou une clé ne répond peut-être plus (voir le journal).') }, '⚠ Copies bloquées') :
+    st.state === 'syncing' && st.stalledMin ? h('span', { class: 'live-badge wait', title: 'Aucune copie terminée depuis plusieurs minutes : un disque ou une clé ne répond peut-être plus (voir le journal).' }, '⚠ Copies bloquées') :
     st.state === 'syncing' && st.paused ? h('span', { class: 'live-badge wait' }, '⏸ En pause') :
     ['syncing', 'analyzing'].includes(st.state) ? h('span', { class: 'live-badge' }, st.state === 'syncing' ? (st.restore === 'run' ? '♻ Restauration en cours (droite → gauche)' : 'Synchronisation en cours') : st.restore === 'preview' ? 'Analyse de la restauration' : 'Analyse en cours') :
     ['queued', 'waiting'].includes(st.state) ? h('span', { class: 'live-badge wait' }, st.state === 'queued' ? 'En file d\'attente' : 'En attente') : '');

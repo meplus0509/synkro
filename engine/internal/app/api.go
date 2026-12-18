@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"sync"
 	"synkro/internal/drives"
 	"synkro/internal/syncer"
 	"synkro/internal/vfs"
@@ -50,6 +51,51 @@ type driveView struct {
 	Drive   *drives.Drive `json:"drive,omitempty"`
 	Dir     string        `json:"dir,omitempty"` // dossier réel (lecteur + chemin dans la clé)
 	Error   string        `json:"error,omitempty"`
+}
+
+// driveInfoQuick : comme driveInfo, sans jamais bloquer la liste des tâches plus
+// d'une seconde. Un disque qui ne répond plus fige les appels Windows (espace libre,
+// nom de volume) : on rend alors la dernière réponse connue, et une seule
+// interrogation reste en cours par lecteur.
+var driveQ = struct {
+	sync.Mutex
+	last    map[string]driveCached
+	pending map[string]chan struct{}
+}{last: map[string]driveCached{}, pending: map[string]chan struct{}{}}
+
+type driveCached struct {
+	v  driveView
+	ok bool
+}
+
+func driveInfoQuick(e Endpoint) (driveView, bool) {
+	key := e.Type + "|" + e.Path
+	if e.Volume != nil {
+		key += "|" + e.Volume.Serial + "|" + e.Volume.Label
+	}
+	driveQ.Lock()
+	done, busy := driveQ.pending[key]
+	if !busy {
+		done = make(chan struct{})
+		driveQ.pending[key] = done
+		go func() {
+			v, ok := driveInfo(e)
+			driveQ.Lock()
+			driveQ.last[key] = driveCached{v, ok}
+			delete(driveQ.pending, key)
+			driveQ.Unlock()
+			close(done)
+		}()
+	}
+	driveQ.Unlock()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+	}
+	driveQ.Lock()
+	c, have := driveQ.last[key]
+	driveQ.Unlock()
+	return c.v, have && c.ok
 }
 
 func driveInfo(e Endpoint) (driveView, bool) {
@@ -124,7 +170,7 @@ func (s *Server) Handler() http.Handler {
 		for _, j := range jobs {
 			v := jobView{Job: j, Status: s.Runner.Status(j.ID), Remote: s.Runner.RemoteInfo(j.ID)}
 			for side, e := range map[string]Endpoint{"left": j.Left, "right": j.Right} {
-				if dv, ok := driveInfo(e); ok {
+				if dv, ok := driveInfoQuick(e); ok {
 					if v.Drives == nil {
 						v.Drives = map[string]driveView{}
 					}
@@ -1027,7 +1073,7 @@ func (s *Server) withSecrets(jobID, side string, ep Endpoint) Endpoint {
 
 // Version de l'application.
 // Version : numéro affiché (peut être fixé à la compilation, -X synkro/internal/app.Version=…).
-var Version = "0.1.5"
+var Version = "0.1.6"
 
 // Build : date de compilation (fixée à la compilation, -X synkro/internal/app.Build=…).
 var Build = "dev"

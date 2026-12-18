@@ -1264,6 +1264,13 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 		// lancée à la main : un fichier verrouillé fait poser la question
 		job.Options.OnLocked = r.lockedAsker(ctx, job)
 	}
+	haltReason := ""
+	job.Options.OnHalt = func(reason string) {
+		haltReason = reason
+		m := "[arrêt] synchronisation interrompue : " + reason + ". Vérifiez le disque (câble, port USB, alimentation), puis relancez : les fichiers restants seront repris."
+		r.store.AppendLog(job.ID, m)
+		log.Printf("job %q : %s", job.Name, m)
+	}
 	newState, results := syncer.Execute(syncer.WithGate(ctx, gate), plan, left, right, prev, job.Options, func(p syncer.Progress) {
 		r.set(job.ID, func(jr *jobRun) { jr.status.Progress = p })
 		if onProg != nil {
@@ -1366,6 +1373,10 @@ func (r *Runner) continueSync(ctx context.Context, job Job, plan *syncer.Plan, p
 			msg = fmt.Sprintf("Restauration annulée (droite → gauche) : %d faite(s), %d annulée(s)", done, nCanc)
 		}
 		result = fmt.Sprintf("Annulé : %d/%d fait(s)", done, len(results))
+		if haltReason != "" {
+			msg = fmt.Sprintf("Synchronisation interrompue (un disque ou une clé ne répond plus) : %d faite(s), %d non faite(s)", done, nCanc)
+			result = fmt.Sprintf("Interrompu, disque muet : %d/%d fait(s)", done, len(results))
+		}
 		if nErr > 0 {
 			msg += fmt.Sprintf(", %d erreur(s)", nErr)
 			result += fmt.Sprintf(", %d erreur(s)", nErr)

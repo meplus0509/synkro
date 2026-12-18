@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"sync/atomic"
 	"time"
 
@@ -54,7 +55,14 @@ type executor struct {
 	workers  int
 	// localBoth : les deux côtés sont des dossiers locaux (disques, clés)
 	localBoth bool
+	cancel    context.CancelFunc
+	devErrs   int  // erreurs « disque qui ne répond plus » à la suite (protégé par mu)
+	halted    bool // arrêt décidé par Synkro (protégé par mu)
 }
+
+// DeviceErrLimit : après autant d'erreurs « disque qui ne répond plus » à la suite,
+// la synchro s'arrête au lieu d'échouer sur chacun des fichiers restants.
+var DeviceErrLimit = 30
 
 // bigBufPool : tampons de copie de 1 Mo entre dossiers locaux.
 var bigBufPool = sync.Pool{New: func() any { b := make([]byte, 1<<20); return &b }}
@@ -437,6 +445,8 @@ func (x *executor) copy(src, dst vfs.FS, p string, srcEntry vfs.Entry, dstExists
 // indice dans plan.Actions : l'interface peut ainsi afficher l'état en direct.
 func Execute(ctx context.Context, plan *Plan, left, right vfs.FS, prev State, opt Options, onProg func(Progress), onResult func(i int, r Result)) (State, []Result) {
 	x := &executor{ctx: ctx, l: left, r: right, opt: opt, stamp: time.Now().Format("2006-01-02_15-04-05"), onProg: onProg, onResult: onResult, bigSem: make(chan struct{}, bigFileSlots), workers: transferWorkers, started: time.Now()}
+	x.ctx, x.cancel = context.WithCancel(ctx)
+	defer x.cancel()
 	// Entre deux dossiers locaux, chaque fichier attend surtout le disque et l'antivirus
 	// (analyse à la création) : plus de copies simultanées accélèrent nettement.
 	_, lLocal := left.(*vfs.Local)
@@ -606,10 +616,28 @@ func (x *executor) do(plan *Plan, a Action) Result {
 			r.Err = "annulé"
 		}
 	}
+	halt := ""
 	x.mu.Lock()
 	x.prog.DoneActions++
+	if err != nil && vfs.IsDeviceGone(err) {
+		x.devErrs++
+		if x.devErrs >= DeviceErrLimit && !x.halted {
+			x.halted = true
+			var en syscall.Errno
+			errors.As(err, &en)
+			halt = fmt.Sprintf("%d erreurs à la suite « %v » : un disque ou une clé ne répond plus", x.devErrs, en.Error())
+		}
+	} else if err == nil {
+		x.devErrs = 0
+	}
 	x.emit(false)
 	x.mu.Unlock()
+	if halt != "" {
+		x.cancel()
+		if x.opt.OnHalt != nil {
+			x.opt.OnHalt(halt)
+		}
+	}
 	return r
 }
 
